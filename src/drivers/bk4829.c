@@ -316,9 +316,24 @@ void bk4829_set_frequency(uint8_t chip, uint32_t freq_hz)
  *  bits 11:10 for default). We return raw value; callers extract.
  * ======================================================================== */
 
+/*
+ * RSSI is register 0x67, not 0x0C.
+ *
+ * Measured on the radio with the receiver sitting on open noise: 0x0C reads a
+ * constant 0x0080 whatever the frequency -- a single status bit, not a level --
+ * while 0x67 jitters in a tight band around 0x37-0x3B, which is what a noise
+ * floor looks like. 0x63 and 0x66 also move but far more widely; 0x1B and 0x68
+ * never change at all.
+ *
+ * 0x67 is also where the closely related BK4819 puts RSSI, so the measurement
+ * and the family agree.
+ *
+ * The low 9 bits are the level; the rest is masked off rather than returned
+ * raw, so callers get a value that can be compared against a threshold.
+ */
 uint16_t bk4829_read_rssi(uint8_t chip)
 {
-    return bk4829_read_reg(chip, BK4829_REG_0C);
+    return (uint16_t)(bk4829_read_reg(chip, 0x67) & 0x01FF);
 }
 
 /* ========================================================================
@@ -741,6 +756,16 @@ void bk4829_set_squelch(uint8_t chip, uint8_t level)
                      ((uint16_t)rssi_open << 8) | rssi_close);
 }
 
+/*
+ * NOT VERIFIED. Register 0x0C reads a constant 0x0080 on this radio, so bit 1
+ * is always 0 and this always reports "closed" -- including while the receiver
+ * is plainly demodulating audible noise. Whatever 0x0C is, it is not a live
+ * squelch status here.
+ *
+ * Left in place rather than replaced with a guess: the honest fix needs a real
+ * signal to calibrate against, and callers that need squelch today should
+ * compare bk4829_read_rssi() against a threshold instead.
+ */
 uint8_t bk4829_is_squelch_open(uint8_t chip)
 {
     return (bk4829_read_reg(chip, 0x0C) >> 1) & 1;

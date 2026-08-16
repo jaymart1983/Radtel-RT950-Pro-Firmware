@@ -151,14 +151,28 @@ static void tune_current(void)
     pad_to(buf, i, 14);
     font_draw_string_prop(FONT_LARGE, X_MARGIN, Y_FREQ, buf, C_FREQ, BG);
 
-    /* Order matters: set the frequency while the receiver is off, then enable
-     * RX. Retuning a live receiver is how you get a burst of noise into the
-     * speaker on every channel step. */
+    /* Mute the speaker across the whole retune.
+     *
+     * Dropping the receiver to standby and bringing it back up produces a loud
+     * pop on every knob click -- audible and unpleasant. Sequencing the chip
+     * carefully is not enough, because the transient is the AF stage seeing the
+     * demodulator stop and restart, not the tuning itself. Muting at PE1 (the
+     * same line the OEM uses on TX transitions) takes the speaker out of
+     * circuit while that happens.
+     *
+     * The settle delay is deliberate: unmuting the instant RX comes back just
+     * moves the pop later. */
+    audio_speaker_mute();
+
     bk4829_standby(RX_CHIP);
     bk4829_set_frequency(RX_CHIP, tuned_hz);
     bk4829_audio_filter_config(RX_CHIP);
     bk4829_set_af_rx(RX_CHIP);
     bk4829_enable_rx(RX_CHIP);
+
+    for (volatile uint32_t d = 0; d < 400000UL; d++)
+        ;
+    audio_speaker_unmute();
 
     dbg_puts("[RUNG5] tuned ch=");
     dbg_dec_u32(cur_ch);
@@ -224,10 +238,46 @@ void rung5_display(void)
         drawn_ch = cur_ch;
     }
 
+    /* Which register actually holds RSSI?
+     *
+     * bk4829_read_rssi() returns register 0x0C, and that reads a constant
+     * 0x0080 on this radio regardless of frequency or noise -- one bit set,
+     * which is a status flag rather than a level. is_squelch_open() reads bit 1
+     * of the same register, so at most one of those two uses can be right.
+     *
+     * On the closely related BK4819, 0x0C is interrupt status and RSSI lives in
+     * 0x67. Rather than swap one guess for another, log the candidates and let
+     * the values decide: with the receiver sitting on open noise, the RSSI
+     * register is the one that MOVES. A register that never changes is not a
+     * signal level whatever the datasheet is thought to say. */
+    {
+        static uint16_t rticks;
+        if (++rticks >= 30) {           /* ~1 s */
+            rticks = 0;
+            static const uint8_t cand[] = { 0x0C, 0x1B, 0x63, 0x65, 0x66, 0x67, 0x68 };
+            dbg_puts("[RUNG5] regs");
+            for (uint8_t k = 0; k < sizeof(cand); k++) {
+                dbg_puts(" ");
+                dbg_hex8(cand[k]);
+                dbg_puts("=");
+                dbg_hex32(bk4829_read_reg(RX_CHIP, cand[k]));
+            }
+            dbg_newline();
+        }
+    }
+
     /* RSSI and squelch, repainted only on change so a steady signal generates
      * no LCD traffic -- the panel costs ~7 ms per line of large text. */
     uint16_t rssi = bk4829_read_rssi(RX_CHIP);
-    uint8_t  sql  = bk4829_is_squelch_open(RX_CHIP) ? 1u : 0u;
+
+    /* Two squelch readings side by side: the chip's own bit, and a software
+     * threshold over RSSI. The hardware bit is stuck closed (reg 0x0C never
+     * changes), so showing both makes it obvious which one is tracking reality
+     * when a signal finally appears. The threshold is set just above the
+     * measured noise floor of 0x37-0x3B. */
+    uint8_t  sql  = (rssi > 0x45u) ? 1u : 0u;
+    uint8_t  hwsq = bk4829_is_squelch_open(RX_CHIP) ? 1u : 0u;
+    (void)hwsq;
 
     if (rssi != drawn_rssi) {
         char buf[32], num[12];
@@ -241,7 +291,7 @@ void rung5_display(void)
 
     if (sql != drawn_sql) {
         char buf[32];
-        pad_to(buf, str_put(buf, 0, sql ? "SQL OPEN" : "SQL closed"), 20);
+        pad_to(buf, str_put(buf, 0, sql ? "SIGNAL (rssi>0x45)" : "noise only"), 20);
         font_draw_string(FONT_MEDIUM, X_MARGIN, Y_SQL, buf,
                          sql ? C_OPEN : C_SHUT, BG);
 
