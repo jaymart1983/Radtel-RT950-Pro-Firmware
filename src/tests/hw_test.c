@@ -223,41 +223,32 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
 void test_blinky(void)
 {
     test_debug_init();
-    dbg_println("=== CJK TEXT RENDER ===");
+    dbg_println("=== CJK + ASCII RENDER ===");
 
-    /* Draw GB2312 text in all three faces. The addresses and the column-major
-     * bit layout were verified by fetching glyphs and rendering them off-radio;
-     * this is the same maths running on the LCD, which is the part that
-     * off-radio checking cannot prove. */
+    lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);
 
-    lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);   /* black */
+    /* Labels now use FONT_LARGE, which is the one ASCII face whose layout is
+     * confirmed. They were drawn with FONT_MEDIUM before and came out garbled:
+     * that font's real stride is 13 bytes and the table says 12, so every
+     * glyph after the first is read from a progressively wronger address. */
+    font_draw_string(FONT_LARGE, 2,   4, "24", 0xFFE0, 0x0000);
+    font_draw_string(FONT_LARGE, 2,  62, "16", 0xFFE0, 0x0000);
+    font_draw_string(FONT_LARGE, 2, 110, "12", 0xFFE0, 0x0000);
+    font_draw_string(FONT_LARGE, 2, 158, "AZ", 0xFFE0, 0x0000);
 
-    /* Labels in ASCII so it is obvious which row is which face. */
-    font_draw_string(FONT_MEDIUM, 4,   4, "24x24", 0xFFE0, 0x0000);
-    font_draw_string(FONT_MEDIUM, 4,  62, "16x16", 0xFFE0, 0x0000);
-    font_draw_string(FONT_MEDIUM, 4, 110, "12x16", 0xFFE0, 0x0000);
-    font_draw_string(FONT_MEDIUM, 4, 158, "mixed", 0xFFE0, 0x0000);
-
-    /* 中国 电台 -- 0xD6D0 0xB9FA 0xB5E7 0xCCA8 */
-    cjk_draw_string(CJK_FONT_24, FONT_MEDIUM, 60,  20,
+    cjk_draw_string(CJK_FONT_24, FONT_LARGE, 40,  20,
                     "\xD6\xD0\xB9\xFA\xB5\xE7\xCC\xA8", 0xFFFF, 0x0000);
-
-    /* 频率 信道 */
-    cjk_draw_string(CJK_FONT_16, FONT_MEDIUM, 60,  76,
+    cjk_draw_string(CJK_FONT_16, FONT_LARGE, 40,  76,
                     "\xC6\xB5\xC2\xCA\xD0\xC5\xB5\xC0", 0x07E0, 0x0000);
-
-    /* 菜单 设置 */
-    cjk_draw_string(CJK_FONT_12, FONT_MEDIUM, 60, 124,
+    cjk_draw_string(CJK_FONT_12, FONT_LARGE, 40, 124,
                     "\xB2\xCB\xB5\xA5\xC9\xE8\xD6\xC3", 0x001F, 0x0000);
 
-    /* Mixed ASCII and Chinese through the one call, to check the lead-byte
-     * detection and the advance widths line up. */
-    cjk_draw_string(CJK_FONT_16, FONT_MEDIUM, 60, 172,
-                    "RT-950 \xB5\xE7\xCC\xA8 OK", 0xF81F, 0x0000);
+    /* Pure ASCII through the confirmed font, plus a mixed line. */
+    font_draw_string(FONT_LARGE, 40, 158, "ABC 0123", 0xF81F, 0x0000);
+    cjk_draw_string(CJK_FONT_16, FONT_LARGE, 2, 200,
+                    "RT-950 \xB5\xE7\xCC\xA8 OK", 0x07FF, 0x0000);
 
-    dbg_println("drawn; check the screen");
     dbg_println("=== RENDER DONE ===");
-
     uint32_t hb = 0;
     while (1) { dbg_puts("hb "); dbg_dec(hb++); dbg_newline(); delay_ms(3000); }
 }

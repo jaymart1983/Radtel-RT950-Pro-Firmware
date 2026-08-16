@@ -50,6 +50,7 @@ typedef struct {
     uint16_t bytes_per_glyph; /* Total bytes per character */
     uint8_t  first_char;      /* First ASCII character in font (usually 0x20 = space) */
     uint8_t  last_char;       /* Last character */
+    uint8_t  column_major;    /* 1 = same layout as the CJK faces (see font.c) */
 } font_info_t;
 
 /* Get font metrics */

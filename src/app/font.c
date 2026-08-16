@@ -5,8 +5,16 @@
  * them to the LCD as RGB565 pixel data.  Supports multiple font
  * sizes for different UI contexts.
  *
- * Font data is 1bpp, MSB-first, tightly packed (no per-row byte
- * padding).  Bit N of a glyph maps to pixel (N % width, N / width).
+ * Two layouts are in play. The CJK faces -- and, it turns out, the large ASCII
+ * font -- are column-major: one byte per 8 vertical pixels, bit 0 the topmost
+ * pixel of its page, pages stacking downward. The row-major MSB-first reading
+ * this file originally assumed produces well-formed nonsense from that data,
+ * which is why ASCII rendered garbled on screen while Chinese came out clean.
+ *
+ * FONT_LARGE is confirmed: read as 13x24 column-major at 39 B/glyph, the table
+ * at 0x15C000 spells out !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRST
+ * UVWXYZ[\]^_ in order. The other ASCII fonts are not confirmed -- see the
+ * note on the table below.
  */
 
 #include "app/font.h"
@@ -34,14 +42,29 @@ static uint8_t glyph_buf[GLYPH_BUF_SIZE];
  * Pixel dimensions are estimated from byte counts (need visual verification).
  */
 static const font_info_t font_table[FONT_COUNT] = {
-    /* V0.27 @ 0x08025826: mov.w r0, 0x15c000; 39 B/glyph (13x24 1bpp) */
-    [FONT_LARGE]   = { FLASH_ADDR_FONT_ASCII_L, 13, 24, 39,  0x20, 0x7E },
+    /* Confirmed on hardware: column-major, and the glyphs come out as the
+     * printable ASCII sequence in order. */
+    [FONT_LARGE]   = { FLASH_ADDR_FONT_ASCII_L, 13, 24, 39,  0x20, 0x7E, 1 },
     /* V0.27 @ 0x0802592C: ldr literal 0x1C3C40; 12 B/glyph (8x12 1bpp) */
-    [FONT_MEDIUM]  = { FLASH_ADDR_FONT_ASCII_M, 8, 12, 12,   0x20, 0x7E },
+    /* NOT CONFIRMED. Stride is measurably 13, not 12: positional statistics
+     * over the table at 0x1C3C40 peak on 13 and its multiples, and rendering
+     * at a 26-byte stride puts two different characters in one cell, which
+     * only happens if the real record is 13. A one-byte-per-glyph error
+     * accumulates along a string, so this font is expected to render wrong.
+     * The glyph geometry did not resolve cleanly at 13 bytes under any of
+     * column-major 13x8 or row-major 8x13 (either bit order), so the width
+     * and height below are still the original guesses and are probably wrong.
+     * Left as-is deliberately rather than replaced with a better-looking
+     * guess. */
+    [FONT_MEDIUM]  = { FLASH_ADDR_FONT_ASCII_M, 8, 12, 12,   0x20, 0x7E, 0 },
     /* Derived: same flash region offset, same glyph size */
-    [FONT_SMALL]   = { FLASH_ADDR_FONT_ASCII_M + 0x900, 8, 12, 12, 0x20, 0x7E },
+    /* NOT CONFIRMED -- inherits the medium font's problem. */
+    [FONT_SMALL]   = { FLASH_ADDR_FONT_ASCII_M + 0x900, 8, 12, 12, 0x20, 0x7E, 0 },
     /* V0.27 @ 0x080146CC: ldr literal 0x1D35C8; 192 B/glyph, digits only */
-    [FONT_DISPLAY] = { 0x1D35C8, 32, 48, 192, 0x30, 0x39 },
+    /* NOT CONFIRMED. 192 B is exactly 32x48, and only ~34 glyphs fit before
+     * the erased zone at 0x1D5000, so this is digits and symbols rather than
+     * a full ASCII set -- but the layout has not been checked. */
+    [FONT_DISPLAY] = { 0x1D35C8, 32, 48, 192, 0x30, 0x39, 0 },
 };
 
 /* ========================================================================
@@ -101,16 +124,33 @@ void font_draw_char(font_id_t font, uint16_t x, uint16_t y,
                    (uint16_t)(y + info->char_height - 1));
     lcd_gram_write();
 
-    /* Stream pixels: 1bpp tightly packed, MSB-first, row-major */
-    for (uint8_t row = 0; row < info->char_height; row++) {
-        uint16_t row_bit = (uint16_t)row * info->char_width;
-        for (uint8_t col = 0; col < info->char_width; col++) {
-            uint16_t bit_pos = row_bit + col;
-            uint16_t byte_idx = bit_pos >> 3;
-            uint8_t bit_mask = (uint8_t)(0x80U >> (bit_pos & 7));
-            uint16_t px = (glyph_buf[byte_idx] & bit_mask) ? fg_color : bg_color;
-            lcd_write_data((uint8_t)(px >> 8));
-            lcd_write_data((uint8_t)(px & 0xFF));
+    if (info->column_major) {
+        /* One byte per 8 vertical pixels, bit 0 topmost, pages stacking down --
+         * the same layout the CJK faces use. Columns are stored contiguously
+         * within a page, so a page's row of bytes is indexed by column. */
+        for (uint8_t row = 0; row < info->char_height; row++) {
+            uint8_t page = (uint8_t)(row >> 3);
+            uint8_t mask = (uint8_t)(1U << (row & 7));
+            const uint8_t *pagep = &glyph_buf[(uint16_t)page * info->char_width];
+
+            for (uint8_t col = 0; col < info->char_width; col++) {
+                uint16_t px = (pagep[col] & mask) ? fg_color : bg_color;
+                lcd_write_data((uint8_t)(px >> 8));
+                lcd_write_data((uint8_t)(px & 0xFF));
+            }
+        }
+    } else {
+        /* 1bpp tightly packed, MSB-first, row-major. */
+        for (uint8_t row = 0; row < info->char_height; row++) {
+            uint16_t row_bit = (uint16_t)row * info->char_width;
+            for (uint8_t col = 0; col < info->char_width; col++) {
+                uint16_t bit_pos = row_bit + col;
+                uint16_t byte_idx = bit_pos >> 3;
+                uint8_t bit_mask = (uint8_t)(0x80U >> (bit_pos & 7));
+                uint16_t px = (glyph_buf[byte_idx] & bit_mask) ? fg_color : bg_color;
+                lcd_write_data((uint8_t)(px >> 8));
+                lcd_write_data((uint8_t)(px & 0xFF));
+            }
         }
     }
 }
