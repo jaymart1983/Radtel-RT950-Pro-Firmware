@@ -57,18 +57,34 @@ static uint8_t sector_buf[CH_SECTOR_SIZE];
 
 /* BCD <-> Hz conversion ------------------------------------------------- */
 
+/*
+ * Frequency is four bytes of packed BCD, stored LEAST significant byte first.
+ *
+ * Channel 1 on this radio holds 50 62 25 46. Read most-significant-first that
+ * is 506.22546 MHz, which is not a band this radio has. Read least-significant
+ * first it is 462.56250 MHz -- GMRS channel 1 exactly, and the record's name
+ * field says "GMRS 1".
+ *
+ * This was wrong in both directions and the round-trip test did not catch it:
+ * bcd_to_hz and hz_to_bcd shared the same byte order, so re-encoding a dump
+ * byte-identically (91 of 91 records) proved only that the two agree with each
+ * other. Agreeing with the hardware is a different claim, and it needed a read
+ * on the radio to test.
+ */
 static uint32_t bcd_to_hz(const uint8_t bcd[4])
 {
     uint32_t freq = 0;
-    for (int i = 0; i < 4; i++)
+    for (int i = 3; i >= 0; i--)
         freq = freq * 100 + (uint32_t)((bcd[i] >> 4) * 10 + (bcd[i] & 0x0F));
     return freq * 10;
 }
 
+/* Inverse of bcd_to_hz: least significant byte first. Verified against the
+ * stored record -- 462562500 Hz encodes back to 50 62 25 46. */
 static void hz_to_bcd(uint32_t freq_hz, uint8_t bcd[4])
 {
     uint32_t f = freq_hz / 10;
-    for (int i = 3; i >= 0; i--) {
+    for (int i = 0; i < 4; i++) {
         bcd[i] = (uint8_t)(((f / 10) % 10) << 4 | (f % 10));
         f /= 100;
     }

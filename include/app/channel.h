@@ -67,6 +67,18 @@ typedef struct {
 /* Initialize channel subsystem */
 void channel_init(void);
 
+/*
+ * Channel numbering in this API is ZERO-BASED: ch_num 0 is the first record in
+ * flash, which the radio's UI and the CPS both call "channel 1". Callers that
+ * display a channel number must add one, as main.c does.
+ *
+ * Stated explicitly because it was not, and the bounds check (ch_num >=
+ * CHANNEL_COUNT) is the only thing that implied it. A test build that passed
+ * 1-based numbers read every channel one record late and showed "GMRS 2" for
+ * channel 1 -- an error that looks like a decode fault rather than an indexing
+ * one, because the data returned is perfectly valid, just from the wrong slot.
+ */
+
 /* Load a channel from flash. Returns 0=success, -1=empty/invalid */
 int channel_load(uint16_t ch_num, channel_t *ch);
 
