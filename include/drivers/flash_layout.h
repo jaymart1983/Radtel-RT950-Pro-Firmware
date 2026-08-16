@@ -316,7 +316,15 @@ typedef struct __attribute__((packed)) {
 #define FLASH_CAL_SIZE          0x300       /* ~768 bytes used */
 #define FLASH_CAL_FLAG_OFFSET   0x0E0       /* 0xF0E0: !=0xFF = programmed */
 #define FLASH_ADDR_SYSCFG       0x010000    /* System config (WL, internal) */
-#define FLASH_ADDR_VFOCFG       0x009000    /* VFO config WL (OEM: 0x9000) */
+/* VFO config wear-levelling sector.
+ *
+ * 0x008000, not 0x009000. Located by setting three known frequencies on the
+ * radio (146.520, 446.025, 462.650) and scanning flash for their byte
+ * patterns: every hit lands in 0x0081D8-0x008BCC, and 0x009000 holds the
+ * system settings instead. The slot arithmetic then closes exactly --
+ * 0x008000 + 0x10 + 30 * 98 = 0x8B8C, which is where VFO A's frequency
+ * actually is, with the bitmap showing 30 slots used. */
+#define FLASH_ADDR_VFOCFG       0x008000
 #define FLASH_ADDR_EXTCFG       0x00B000    /* Extended config WL (OEM: 0xB000) */
 #define FLASH_ADDR_CONTACTS     0x011000    /* Contact/DTMF names (WL) */
 /* WL record sizes and slot counts are in spi_flash.h */

@@ -55,7 +55,13 @@ const wl_sector_t WL_SYSCFG = {
 const wl_sector_t WL_VFOCFG = {
     .flash_addr  = FLASH_ADDR_VFOCFG,
     .sector_size = FLASH_SECTOR_SIZE,
-    .record_size = 96,
+    /* 98, not 96. bitmap_read() uses record_size as the slot STRIDE, and the
+     * measured stride on the radio is 98 -- consecutive records holding the
+     * same VFO are 98 bytes apart. The payload is 3 x 32 = 96 bytes (VFO A, B,
+     * C) plus 2 trailing bytes. With 96 the slot address drifts by 2 bytes per
+     * slot, so by slot 30 it reads 60 bytes into the wrong place and returns
+     * data that looks structured but is meaningless. */
+    .record_size = 98,
     .max_slots   = FLASH_VFOCFG_MAX_SLOTS,
     .data_offset = 0x0010,  /* OEM: 6-byte bitmap padded to 16 */
     .dual_sector = 0,

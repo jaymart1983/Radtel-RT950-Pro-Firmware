@@ -314,10 +314,20 @@ class FirmwareUploader:
         resp[0] == ACK made a perfectly good handshake look like a failure --
         the reported "got: b6" was simply the first byte of a debug line.
         """
+        # Read a byte at a time and return the instant the ACK appears.
+        #
+        # This used to read up to 64 bytes with a 0.3 s timeout. Only one byte
+        # ever arrives, so it always waited the full 0.3 s -- twice, once per
+        # handshake string. That put the following INTO_BOOT command roughly
+        # 330 ms after the ACK, and the OEM's window for it is much shorter:
+        # the vendor tool sleeps exactly 80 ms and then sends it. Measured on
+        # the radio, reading one byte and sending at 80 ms gets a clean
+        # aa 42 00 06 ... reply on the first try, where the slow path never got
+        # an answer at all.
         deadline = time.time() + timeout
         seen = bytearray()
         while time.time() < deadline:
-            chunk = self.recv_raw(64, timeout=0.3)
+            chunk = self.recv_raw(1, timeout=0.05)
             if chunk:
                 seen.extend(chunk)
                 if ACK_BYTE in chunk:
@@ -646,8 +656,43 @@ class FirmwareUploader:
             # Phase 2: Bootloader protocol
             # In upgrade mode (non-PTT), we must flood probes rapidly
             # to catch the bootloader's brief UART polling window.
-            use_flood = not ptt_mode
-            if not self.probe(flood=use_flood):
+            # The OEM accepts INTO_BOOT only in a brief window after the
+            # handshake, so retry the WHOLE handshake rather than hammering the
+            # probe -- which is what the vendor tool does ("Nth Resend...").
+            if not ptt_mode:
+                entered = False
+                for attempt in range(8):
+                    if attempt and not self.handshake():
+                        continue
+                    # Two firmwares, two different needs.
+                    #
+                    # The OEM accepts INTO_BOOT only in a brief window after the
+                    # handshake -- the vendor tool sleeps exactly 80 ms and
+                    # sends one. Probing later than that gets silence.
+                    #
+                    # OUR firmware is the opposite: the listener matches in the
+                    # UART ISR but updater_run() is entered from the main loop,
+                    # so it is not ready at 80 ms and needs a moment. Sending a
+                    # single early probe misses it entirely.
+                    #
+                    # So: first probe at 80 ms, then keep trying for a couple of
+                    # seconds. That hits the OEM's window and still catches ours.
+                    time.sleep(0.080)          # vendor: Sleep(80)
+                    resp = None
+                    for _ in range(20):
+                        resp = self.send_command(CMD_PROBE, timeout=0.12)
+                        if resp is not None:
+                            break
+                    if resp is not None:
+                        print(f"  Entered boot mode: {resp['result_name']}")
+                        entered = True
+                        break
+                    print(f"  boot-mode entry attempt {attempt + 1} failed, resending handshake")
+                    time.sleep(0.3)
+                if not entered:
+                    print("ERROR: Could not reach bootloader")
+                    return False
+            elif not self.probe(flood=False):
                 if ptt_mode:
                     print("WARNING: Probe failed, attempting to continue...")
                 else:
