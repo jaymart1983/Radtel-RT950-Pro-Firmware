@@ -28,4 +28,10 @@ void encoder_init(void);
  */
 int8_t encoder_poll(void);
 
+/* Diagnostics -- see the note in encoder.c.
+ * encoder_diag_state() returns the live 2-bit (B<<1)|A pin state.
+ * encoder_diag_edges() counts raw state changes seen before debounce. */
+uint8_t  encoder_diag_state(void);
+uint32_t encoder_diag_edges(void);
+
 #endif /* APP_ENCODER_H */

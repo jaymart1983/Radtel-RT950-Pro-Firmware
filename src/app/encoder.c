@@ -49,6 +49,18 @@ static uint8_t prev_state;          /* last accepted 2-bit Gray state */
 #define ENC_STEPS_PER_DETENT    2
 
 static int8_t  accum;              /* accumulated quadrature steps */
+
+/* Diagnostics.
+ *
+ * When the knob "does nothing", there are two very different causes: the pins
+ * are not changing at all (wrong pin, wrong mode, hardware), or they are
+ * changing and the decode is rejecting them (timing, debounce, table). Those
+ * need opposite fixes, and no amount of staring at a detent count tells you
+ * which one you have. These counters do.
+ *
+ * enc_raw_edges counts every observed change of the raw 2-bit state, before
+ * debounce or decoding rejects anything. */
+static uint32_t enc_raw_edges;
 static uint8_t debounce_count;     /* consecutive identical raw reads */
 static uint8_t debounce_state;     /* state being debounced */
 
@@ -71,6 +83,17 @@ void encoder_init(void)
     debounce_state = prev_state;
     debounce_count = 0;
     accum          = 0;
+    enc_raw_edges  = 0;
+}
+
+uint8_t encoder_diag_state(void)
+{
+    return read_encoder();
+}
+
+uint32_t encoder_diag_edges(void)
+{
+    return enc_raw_edges;
 }
 
 int8_t encoder_poll(void)
@@ -79,6 +102,7 @@ int8_t encoder_poll(void)
 
     /* Debounce: require ENC_DEBOUNCE_THRESHOLD consecutive identical reads */
     if (raw != debounce_state) {
+        enc_raw_edges++;
         debounce_state = raw;
         debounce_count = 1;
         return 0;

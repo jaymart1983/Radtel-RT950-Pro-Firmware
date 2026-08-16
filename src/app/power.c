@@ -55,7 +55,18 @@ static uint32_t keylock_idle_seconds;
  * The power switch is a knob/switch - PE0 reads LOW when pressed.
  * We debounce at 50 Hz (called from power_button_poll) and require
  * 75 consecutive LOW reads (~1.5 seconds) for a long press. */
-#define PWR_BTN_LONG_PRESS_COUNT  75  /* 75 x 20ms = 1.5 seconds */
+/* Debounce for the power switch, in 20 ms poll intervals.
+ *
+ * This was 75 (1.5 s), which treated the knob as though it were a button being
+ * held down. It is not a button -- it is a position switch, and once it is in
+ * the OFF position it stays there. All that is needed is enough time to reject
+ * contact bounce while the wiper crosses, not a deliberate-intent hold. The
+ * 1.5 s delay was plainly visible as a lag between turning the knob and the
+ * radio dying.
+ *
+ * 5 intervals = 100 ms: far longer than any mechanical bounce, short enough to
+ * feel immediate. */
+#define PWR_BTN_LONG_PRESS_COUNT  5   /* 5 x 20ms = 100 ms */
 static uint16_t pwr_btn_held_count;
 static uint8_t  pwr_btn_shutdown_triggered;
 

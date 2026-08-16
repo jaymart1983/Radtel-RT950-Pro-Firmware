@@ -72,6 +72,7 @@ SRCS = \
 	$(SRC_DIR)/kernel/scheduler.c \
 	$(SRC_DIR)/kernel/event.c \
 	$(SRC_DIR)/tests/hw_test.c \
+	$(SRC_DIR)/tests/rung1.c \
 	$(SRC_DIR)/debug_uart.c
 
 OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
@@ -117,7 +118,7 @@ BTF_KEY = 00000000000000000000000000000000
 #  Build targets
 # ==========================================================================
 
-.PHONY: all clean flash btf size disasm test
+.PHONY: all clean flash btf size disasm test rung1
 
 all: $(BIN) $(HEX) size
 
@@ -129,6 +130,13 @@ endif
 # Debug UART output: make DEBUG=1
 ifdef DEBUG
 CFLAGS += -DDEBUG_UART
+endif
+
+# Scheduler bring-up build: make rung1 DEBUG=1
+# Runs the real main(), hw_init() and sched_run() with four tasks and nothing
+# else. See src/tests/rung1.c for what it is proving.
+ifdef RUNG1
+CFLAGS += -DRUNG1
 endif
 
 # Build without the soft update listener: make NOLISTENER=1
@@ -199,3 +207,9 @@ flash: $(BIN)
 clean:
 	@rm -rf $(BUILD_DIR)
 	@echo "  Cleaned build directory"
+
+rung1:
+	@$(MAKE) clean
+	@$(MAKE) all RUNG1=1 DEBUG=1
+	@echo ""
+	@echo "  Rung 1 (scheduler bring-up) built -> $(BIN)"
