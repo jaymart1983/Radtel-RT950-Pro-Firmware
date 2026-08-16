@@ -22,6 +22,12 @@ void dbg_hex8(unsigned char v);
 void dbg_hex32(unsigned long v);
 void dbg_newline(void);
 
+/* Decimal output. dbg_reg() prints hex, which is right for register dumps and
+ * wrong for counters -- anything a human compares against "how many times did I
+ * turn the knob" should be decimal. */
+void dbg_dec_u32(unsigned long v);
+void dbg_dec_i32(long v);
+
 /* Convenience: print label + hex32 + newline */
 void dbg_reg(const char *label, unsigned long val);
 
@@ -32,6 +38,8 @@ void dbg_reg(const char *label, unsigned long val);
 #define dbg_hex8(v)         ((void)0)
 #define dbg_hex32(v)        ((void)0)
 #define dbg_newline()       ((void)0)
+#define dbg_dec_u32(v)      ((void)0)
+#define dbg_dec_i32(v)      ((void)0)
 #define dbg_reg(l, v)       ((void)0)
 
 #endif /* DEBUG_UART */

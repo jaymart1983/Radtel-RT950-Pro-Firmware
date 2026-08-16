@@ -33,5 +33,7 @@ int8_t encoder_poll(void);
  * encoder_diag_edges() counts raw state changes seen before debounce. */
 uint8_t  encoder_diag_state(void);
 uint32_t encoder_diag_edges(void);
+uint32_t encoder_diag_decoded(void);   /* transitions the Gray table accepted */
+uint32_t encoder_diag_rejected(void);  /* transitions rejected as impossible  */
 
 #endif /* APP_ENCODER_H */

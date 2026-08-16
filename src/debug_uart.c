@@ -102,3 +102,42 @@ void dbg_reg(const char *label, unsigned long val)
 }
 
 #endif /* DEBUG_UART */
+
+/* ========================================================================
+ *  dbg_dec_u32 / dbg_dec_i32 - decimal output.
+ *
+ *  Counters read back by a person belong in decimal; dbg_reg()'s hex is for
+ *  register dumps. Ten digits covers the full 32-bit range, plus a sign.
+ * ======================================================================== */
+
+void dbg_dec_u32(unsigned long v)
+{
+    char tmp[11];
+    unsigned char n = 0;
+
+    if (v == 0) {
+        dbg_puts("0");
+        return;
+    }
+    while (v && n < sizeof(tmp)) {
+        tmp[n++] = (char)('0' + (v % 10UL));
+        v /= 10UL;
+    }
+
+    char out[12];
+    unsigned char i = 0;
+    while (n)
+        out[i++] = tmp[--n];
+    out[i] = '\0';
+    dbg_puts(out);
+}
+
+void dbg_dec_i32(long v)
+{
+    if (v < 0) {
+        dbg_puts("-");
+        dbg_dec_u32((unsigned long)(-v));
+    } else {
+        dbg_dec_u32((unsigned long)v);
+    }
+}

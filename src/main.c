@@ -429,7 +429,19 @@ extern uint32_t get_tick(void);
 
 /* Periodic task intervals (ms) - used by sched_register in app_init */
 #define TICK_KEYPAD_MS      20      /* 50 Hz keypad scan */
-#define TICK_ENCODER_MS     5       /* 200 Hz encoder poll */
+/* Encoder poll interval.
+ *
+ * Was 5 ms. A quadrature step has to be SAMPLED while its intermediate state
+ * is present, and on this knob that window is short: at 5 ms the decoder kept
+ * seeing two-bit jumps like 00 -> 11, which the Gray table rejects as
+ * impossible, so motion was lost. The rejected-transition counter made that
+ * visible rather than leaving it as "the knob feels sluggish".
+ *
+ * 1 ms costs almost nothing -- the task is two GPIO reads and a table lookup --
+ * and gives five times the chance of catching each state. Nyquist is the
+ * argument here: sampling has to be faster than the thing being observed, and
+ * a fast flick of a detented knob is quicker than 5 ms per state. */
+#define TICK_ENCODER_MS     1       /* 1 kHz encoder poll */
 #define TICK_BATTERY_MS     1000    /* 1 Hz battery check */
 #define TICK_GPS_MS         100     /* 10 Hz GPS parse */
 #define TICK_DISPLAY_MS     33      /* ~30 fps display refresh */

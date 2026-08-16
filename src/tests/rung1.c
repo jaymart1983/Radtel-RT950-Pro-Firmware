@@ -205,4 +205,42 @@ void rung1_display(void)
 
     u32_to_dec(encoder_diag_edges(), num);
     draw_line(7, "EDGES ", num, C_ENC);
+
+    /* OK counts transitions the Gray table accepted, BAD counts ones it
+     * rejected as impossible. Many BAD with few OK means steps are being lost
+     * between polls -- sampling too slowly -- rather than miswiring. */
+    u32_to_dec(encoder_diag_decoded(), num);
+    draw_line(8, "OK   ", num, C_LIVE);
+
+    u32_to_dec(encoder_diag_rejected(), num);
+    draw_line(9, "BAD  ", num, C_BAT);
+
+    /* Emit the same counters over the debug UART whenever any of them moves.
+     *
+     * Reading numbers off the LCD means a person has to be standing in front
+     * of the radio and reading them back, which is slow, error-prone and a
+     * waste of their time -- three rounds of this were spent that way before
+     * the obvious was pointed out. The serial link is already attached for
+     * flashing, so the counters may as well come back down it and be read
+     * directly.
+     *
+     * Only on change: a periodic dump would bury a slow-turning knob in
+     * identical lines, and the interesting signal here is movement. */
+    static uint32_t last_edges, last_ok, last_bad;
+    static int32_t  last_enc;
+
+    uint32_t e = encoder_diag_edges();
+    uint32_t o = encoder_diag_decoded();
+    uint32_t b = encoder_diag_rejected();
+
+    if (e != last_edges || o != last_ok || b != last_bad || enc_count != last_enc) {
+        last_edges = e; last_ok = o; last_bad = b; last_enc = enc_count;
+
+        dbg_puts("[ENCSTAT] edges=");   dbg_dec_u32(e);
+        dbg_puts(" ok=");               dbg_dec_u32(o);
+        dbg_puts(" bad=");              dbg_dec_u32(b);
+        dbg_puts(" enc=");              dbg_dec_i32(enc_count);
+        dbg_puts(" ab=");               dbg_dec_u32(encoder_diag_state());
+        dbg_newline();
+    }
 }
