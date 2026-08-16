@@ -220,63 +220,45 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
     lcd_draw_string(6, y, b, col, 0x0000);
 }
 
-/* One row of the font demo: a label on the left, sample text on the right,
- * both centred on a common horizontal band.
- *
- * The label and the sample are different heights -- FONT_LARGE is 24 px while
- * the CJK faces are 24, 16 and 16 -- so anchoring both at the same top edge
- * leaves them visibly out of step. Centring each within the band is what makes
- * a mixed-height row line up, and it comes straight from the font metrics
- * rather than from hand-picked offsets. */
-#define ROW_BAND  28                    /* vertical space allotted per row */
-#define ROW_PITCH 36                    /* band top to band top */
-#define ROW_TOP(n) (8 + (n) * ROW_PITCH)
-
-static void demo_row(uint16_t band_top, const char *label,
-                     cjk_font_id_t cjk, const char *text, uint16_t colour)
-{
-    const font_info_t *lf = font_get_info(FONT_LARGE);
-
-    uint16_t ly = (uint16_t)(band_top + (ROW_BAND - lf->char_height) / 2);
-    font_draw_string(FONT_LARGE, 2, ly, label, 0xFFE0, 0x0000);
-
-    /* CJK_FONT_24 is 0, so this has to compare against the sentinel rather
-     * than test cjk for truth -- the truthiness version happens to work only
-     * because that face is also 24 px tall. */
-    uint16_t th = (cjk == CJK_FONT_COUNT) ? lf->char_height
-                                          : cjk_font_height(cjk);
-    uint16_t ty = (uint16_t)(band_top + (ROW_BAND - th) / 2);
-
-    if (text[0]) {
-        if (cjk == CJK_FONT_COUNT)
-            font_draw_string(FONT_LARGE, 44, ty, text, colour, 0x0000);
-        else
-            cjk_draw_string(cjk, FONT_LARGE, 44, ty, text, colour, 0x0000);
-    }
-}
-
 void test_blinky(void)
 {
     test_debug_init();
-    dbg_println("=== CJK + ASCII RENDER ===");
+    dbg_println("=== ALL FONTS ===");
 
     lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);
 
-    /* Bands are spaced by the tallest thing in a row (24 px) plus a gap. */
-    demo_row(ROW_TOP(0), "24", CJK_FONT_24,
-             "\xD6\xD0\xB9\xFA\xB5\xE7\xCC\xA8", 0xFFFF);
-    demo_row(ROW_TOP(1), "16", CJK_FONT_16,
-             "\xC6\xB5\xC2\xCA\xD0\xC5\xB5\xC0", 0x07E0);
-    demo_row(ROW_TOP(2), "12", CJK_FONT_12,
-             "\xB2\xCB\xB5\xA5\xC9\xE8\xD6\xC3", 0x001F);
-    demo_row(ROW_TOP(3), "AZ", CJK_FONT_COUNT, "ABC 0123", 0xF81F);
+    /* Every font this firmware knows about, drawn with its current geometry.
+     * LARGE and the three CJK faces are confirmed; MEDIUM, SMALL and DISPLAY
+     * are newly measured and are what this screen exists to check. */
 
-    /* Mixed ASCII and Chinese in one call. This sits on the same band grid as
-     * the rows above -- putting it at a hand-picked y left a wider gap here
-     * than between any other pair of lines. */
-    demo_row(ROW_TOP(4), "MX", CJK_FONT_16, "RT-950 \xB5\xE7\xCC\xA8 OK", 0x07FF);
+    /* LARGE 13x24 -- confirmed working. Reference for the others. */
+    font_draw_string(FONT_LARGE,  2,   2, "LARGE ABC 012", 0xFFE0, 0x0000);
 
-    dbg_println("=== RENDER DONE ===");
+    /* MEDIUM 13x8, first_char 0x21. Includes a space to exercise the
+     * no-glyph-for-space path. */
+    font_draw_string(FONT_MEDIUM, 2,  30, "MEDIUM ABC abc 0123456789", 0x07E0, 0x0000);
+    font_draw_string(FONT_MEDIUM, 2,  42, "!\"#$%&'()*+,-./:;<=>?@", 0x07E0, 0x0000);
+
+    /* SMALL currently aliases MEDIUM -- these two lines should look identical. */
+    font_draw_string(FONT_SMALL,  2,  56, "SMALL ABC abc 0123456789", 0x07FF, 0x0000);
+
+    /* DISPLAY 32x48, digits only. */
+    font_draw_string(FONT_DISPLAY, 2,  74, "012", 0xF81F, 0x0000);
+    font_draw_string(FONT_DISPLAY, 2, 126, "345", 0xF81F, 0x0000);
+
+    /* The three CJK faces, all confirmed earlier. */
+    cjk_draw_string(CJK_FONT_24, FONT_LARGE,  2, 180,
+                    "\xD6\xD0\xB9\xFA\xB5\xE7\xCC\xA8", 0xFFFF, 0x0000);
+    cjk_draw_string(CJK_FONT_16, FONT_MEDIUM, 2, 210,
+                    "\xC6\xB5\xC2\xCA\xD0\xC5\xB5\xC0", 0x07E0, 0x0000);
+    cjk_draw_string(CJK_FONT_12, FONT_MEDIUM, 2, 232,
+                    "\xB2\xCB\xB5\xA5\xC9\xE8\xD6\xC3", 0x001F, 0x0000);
+
+    /* Mixed ASCII + Chinese through one call. */
+    cjk_draw_string(CJK_FONT_16, FONT_MEDIUM, 2, 256,
+                    "RT-950 \xB5\xE7\xCC\xA8 OK", 0xFFE0, 0x0000);
+
+    dbg_println("=== FONTS DRAWN ===");
     uint32_t hb = 0;
     while (1) { dbg_puts("hb "); dbg_dec(hb++); dbg_newline(); delay_ms(3000); }
 }

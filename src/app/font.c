@@ -46,20 +46,34 @@ static const font_info_t font_table[FONT_COUNT] = {
      * printable ASCII sequence in order. */
     [FONT_LARGE]   = { FLASH_ADDR_FONT_ASCII_L, 13, 24, 39,  0x20, 0x7E, 1 },
     /* V0.27 @ 0x0802592C: ldr literal 0x1C3C40; 12 B/glyph (8x12 1bpp) */
-    /* NOT CONFIRMED. Stride is measurably 13, not 12: positional statistics
-     * over the table at 0x1C3C40 peak on 13 and its multiples, and rendering
-     * at a 26-byte stride puts two different characters in one cell, which
-     * only happens if the real record is 13. A one-byte-per-glyph error
-     * accumulates along a string, so this font is expected to render wrong.
-     * The glyph geometry did not resolve cleanly at 13 bytes under any of
-     * column-major 13x8 or row-major 8x13 (either bit order), so the width
-     * and height below are still the original guesses and are probably wrong.
-     * Left as-is deliberately rather than replaced with a better-looking
-     * guess. */
-    [FONT_MEDIUM]  = { FLASH_ADDR_FONT_ASCII_M, 8, 12, 12,   0x20, 0x7E, 0 },
+    /* Stride is 13, not the 12 originally configured -- positional statistics
+     * over the table peak on 13 and its multiples, and rendering at a 26-byte
+     * stride puts two different characters in one cell, which only happens if
+     * the real record is 13. A one-byte-per-glyph error accumulates along a
+     * string, which is exactly what the garbled labels were.
+     *
+     * Column-major like the other fonts here. Row-major 8x13 was tested in
+     * both bit orders and produces unreadable noise, so 13 bytes is 13 columns
+     * of one 8-row page: the glyphs are 13 wide and 8 tall, wider than they
+     * are tall, which is why they first looked "clipped".
+     *
+     * first_char is 0x21, not 0x20: the table opens at '!' with no glyph for
+     * space. Confirmed against the digits, which are unambiguous -- glyph 15
+     * onwards reads 1,2,3...9 in order. font_draw_char() special-cases space
+     * so a missing glyph 0 cannot underflow the table. */
+    [FONT_MEDIUM]  = { FLASH_ADDR_FONT_ASCII_M, 13, 8, 13,   0x21, 0xFE, 1 },
     /* Derived: same flash region offset, same glyph size */
-    /* NOT CONFIRMED -- inherits the medium font's problem. */
-    [FONT_SMALL]   = { FLASH_ADDR_FONT_ASCII_M + 0x900, 8, 12, 12, 0x20, 0x7E, 0 },
+    /* FONT_SMALL's base is wrong and there may be no such font at all.
+     *
+     * The OEM note put it at medium + 0x900. With the medium stride now known
+     * to be 13, 0x900 is 177.2 glyphs -- not a glyph boundary, and well inside
+     * the medium table, which runs to roughly 0x1C4793 if it covers 0x21..0xFE.
+     * Rendering there produces readable letters precisely because they ARE
+     * medium's glyphs, just the accented ones.
+     *
+     * Aliased to medium until a real small font is found, so callers get
+     * something correct rather than something plausible and wrong. */
+    [FONT_SMALL]   = { FLASH_ADDR_FONT_ASCII_M, 13, 8, 13,   0x21, 0xFE, 1 },
     /* V0.27 @ 0x080146CC: ldr literal 0x1D35C8; 192 B/glyph, digits only */
     /* NOT CONFIRMED. 192 B is exactly 32x48, and only ~34 glyphs fit before
      * the erased zone at 0x1D5000, so this is digits and symbols rather than
@@ -95,6 +109,15 @@ void font_draw_char(font_id_t font, uint16_t x, uint16_t y,
 {
     const font_info_t *info = font_get_info(font);
     uint8_t c = (uint8_t)ch;
+
+    /* Space may legitimately sit below first_char -- the medium table starts at
+     * '!' and has no blank glyph. Paint the cell in the background colour
+     * rather than indexing before the start of the font, which would read
+     * whatever precedes it in flash and draw garbage. */
+    if (c == ' ' && info->first_char > ' ') {
+        lcd_fill_rect(x, y, info->char_width, info->char_height, bg_color);
+        return;
+    }
 
     if (c < info->first_char || c > info->last_char)
         return;
