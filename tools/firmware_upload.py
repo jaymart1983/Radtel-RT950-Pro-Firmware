@@ -279,8 +279,28 @@ class FirmwareUploader:
         finally:
             self.ser.timeout = old_timeout
 
-    def _send_paced(self, data: bytes, gap: float = 0.02):
-        """Send one byte at a time with a gap, so the radio's matcher keeps up."""
+    def _send_paced(self, data: bytes, gap: float = 0.02, burst: bool = False):
+        """Send the handshake, either as one burst or paced byte-by-byte.
+
+        Both are needed, because the two firmwares want opposite things.
+
+        OUR firmware misses fast bytes: the application is busy bit-banging the
+        LCD, so bytes coalesce at the UART and the matcher sees them out of
+        order. Paced ~20 ms apart it matches every time.
+
+        The OEM firmware is the reverse. Its matcher times out between slow
+        bytes and never completes, so a paced handshake is met with total
+        silence -- while the identical bytes sent as one burst are ACKed. That
+        was measured directly: burst gets 0x06 for both strings, paced gets
+        nothing, and a deliberately corrupted handshake gets nothing either, so
+        the matcher is real and specific rather than ACKing anything.
+
+        Burst is tried first because it is what the vendor's own tool does; the
+        caller falls back to pacing for our firmware."""
+        if burst:
+            self.ser.write(data)
+            self.ser.flush()
+            return
         for b in data:
             self.ser.write(bytes([b]))
             self.ser.flush()
@@ -340,11 +360,19 @@ class FirmwareUploader:
         #
         # 14 + 6 bytes at 20 ms is under half a second, which is nothing next to
         # a firmware upload, so there is no reason to be clever about it.
-        self._send_paced(HANDSHAKE_STRING)
-        got_hs = self._wait_ack("Handshake", timeout=2.0)
+        # Burst first (what the OEM wants), then paced (what ours wants).
+        got_hs = got_up = False
+        for burst in (True, False):
+            self.ser.reset_input_buffer()
+            self._send_paced(HANDSHAKE_STRING, burst=burst)
+            got_hs = self._wait_ack("Handshake", timeout=2.0)
 
-        self._send_paced(UPDATE_STRING)
-        got_up = self._wait_ack("UPDATE", timeout=2.0)
+            self._send_paced(UPDATE_STRING, burst=burst)
+            got_up = self._wait_ack("UPDATE", timeout=2.0)
+
+            if got_hs and got_up:
+                print(f"  ({'burst' if burst else 'paced'} handshake accepted)")
+                break
 
         if not (got_hs and got_up):
             print("  (no clean ACK -- continuing; the probe decides)")
