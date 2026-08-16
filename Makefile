@@ -75,6 +75,7 @@ SRCS = \
 	$(SRC_DIR)/tests/rung1.c \
 	$(SRC_DIR)/tests/rung2.c \
 	$(SRC_DIR)/tests/rung3.c \
+	$(SRC_DIR)/tests/rung4.c \
 	$(SRC_DIR)/debug_uart.c
 
 OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
@@ -120,7 +121,7 @@ BTF_KEY = 00000000000000000000000000000000
 #  Build targets
 # ==========================================================================
 
-.PHONY: all clean flash btf size disasm test rung1 rung2 rung3
+.PHONY: all clean flash btf size disasm test rung1 rung2 rung3 rung4
 
 all: $(BIN) $(HEX) size
 
@@ -149,6 +150,11 @@ endif
 # Channel store bring-up build: make rung3
 ifdef RUNG3
 CFLAGS += -DRUNG3
+endif
+
+# VFO/settings bring-up build: make rung4
+ifdef RUNG4
+CFLAGS += -DRUNG4
 endif
 
 # Build without the soft update listener: make NOLISTENER=1
@@ -237,3 +243,9 @@ rung3:
 	@$(MAKE) all RUNG3=1 DEBUG=1
 	@echo ""
 	@echo "  Rung 3 (channel store) built -> $(BIN)"
+
+rung4:
+	@$(MAKE) clean
+	@$(MAKE) all RUNG4=1 DEBUG=1
+	@echo ""
+	@echo "  Rung 4 (VFO/settings) built -> $(BIN)"
