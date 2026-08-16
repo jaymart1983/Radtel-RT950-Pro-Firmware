@@ -8,21 +8,26 @@
  * and invisible to a round-trip test because the encoder and decoder shared the
  * same mistake.
  *
- * The VFO records have their OWN frequency codec, vfo_freq_decode(), and it
- * does something different again: it treats the field as eight bytes holding
- * one decimal digit each, and returns 0 if any byte exceeds 9. If VFO records
- * actually store packed BCD the way channel records do, every byte fails that
- * guard and every VFO frequency reads as zero -- silently, because zero is a
- * plausible-looking "not set".
+ * The VFO records have their OWN frequency codec, vfo_freq_decode(), which
+ * treats the field as eight bytes holding one decimal digit each. The
+ * suspicion was that this must be wrong too, the way the channel codec was.
  *
- * So this rung does not trust either answer. It dumps the raw 32 bytes of each
- * VFO record over the wire next to whatever the decoder made of them. Reading
- * the raw bytes is what settled the channel format; guessing from struct field
- * names is what got it wrong in the first place.
+ * RESOLVED, and the suspicion was misplaced. This radio really does use two
+ * different frequency formats: packed BCD little-endian for channel records,
+ * digit-per-byte for VFO records. vfo_freq_decode() was correct from the
+ * start.
  *
- * The struct's own comment claims digit-per-byte with the example
- * [1,4,7,2,6,5,0,0] = 147.26500. The channel struct made an equally confident
- * claim and was wrong. The bytes decide.
+ * What was wrong was the addressing. VFO config is wear-levelled, and both the
+ * base and the slot stride were off -- FLASH_ADDR_VFOCFG pointed at 0x009000
+ * (the system settings) instead of 0x008000, and the stride was 96 where the
+ * hardware uses 98. That combination returned data which looked structured and
+ * meant nothing.
+ *
+ * It was settled by inverting the method: rather than assume an address and
+ * judge the output, three known frequencies were set on the radio and flash
+ * was scanned for their byte patterns. See find_freqs() below -- the data says
+ * where it lives and in what form, which is the only approach in this codebase
+ * that has not produced a confident wrong answer.
  */
 
 #include "tests/rung4.h"
@@ -113,14 +118,13 @@ static void dump_config(void)
 
     /* Read through the wear-levelling layer, NOT from a fixed address.
      *
-     * The first attempt read 0x008000 directly and saw almost nothing change
-     * after three VFOs were set on the radio. That address is not where the
-     * live data is: VFO config is wear-levelled at FLASH_ADDR_VFOCFG (0x009000)
-     * with a 6-byte allocation bitmap padded to 16 bytes, then 96-byte records
-     * in rotating slots. Reading slot 0 returns whatever was written when the
-     * sector was last erased, which is why it looked static.
+     * VFO config is wear-levelled at 0x008000: a 6-byte allocation bitmap
+     * padded to 16 bytes, then records in rotating slots 98 bytes apart. The
+     * live record is wherever the bitmap points -- currently slot 30 -- so a
+     * fixed-address read returns whatever was written when the sector was last
+     * erased, which is why it looked static across three frequency changes.
      *
-     * 96 bytes is 3 x 32 -- one record holds all three VFOs. */
+     * The payload is 3 x 32 = 96 bytes (VFO A, B, C) plus 2 trailing bytes. */
     {
         uint8_t rec[96];
         int rc = wl_read(&WL_VFOCFG, rec);
@@ -147,7 +151,11 @@ static void dump_config(void)
             char buf[40], num[16];
             uint8_t i = str_put(buf, 0, "VFO ");
             buf[i++] = (char)('A' + v); buf[i++] = ' ';
-            freq_mhz_str(bcd_le_to_hz(r), num);
+            /* vfo_freq_decode, not bcd_le_to_hz: digit-per-byte is the
+             * format confirmed on hardware (146.520 / 446.025 / 462.650
+             * read back exactly). bcd_le_to_hz is kept only so the serial
+             * dump can show the rejected hypothesis beside the right one. */
+            freq_mhz_str(vfo_freq_decode(r), num);
             i = str_put(buf, i, num);
             while (i < 20) buf[i++] = ' ';
             buf[i] = '\0';
