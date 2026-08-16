@@ -13,9 +13,11 @@
  * 0x000000 holds the channel table ("GMRS 1") while 0x200000 holds entirely
  * different, non-erased data. The part is at least 4 MB.
  *
- * NOTE: something already occupies 0x200000, above the region this header
- * describes. Nothing in this firmware writes there. Worth identifying before
- * anything starts using the space.
+ * The space above the region this header describes has since been mapped by
+ * walking all 1024 sectors and classifying each. See the OCCUPANCY MAP block
+ * below: the upper half of the device is a GB2312 font and a resource
+ * archive, both of which the OEM relies on. Nothing in this firmware writes
+ * there, and nothing should without moving them first.
  * Interface: SPI2 (PB12=CS, PB13=SCK, PB14=MISO, PB15=MOSI)
  *
  * Layout verified against V0.27 firmware + KDH server config JSON.
@@ -41,6 +43,75 @@
 #define FLASH_SECTOR_SIZE       4096        /* 4 KB erase sector */
 #define FLASH_BLOCK_SIZE_32K    (32 * 1024)
 #define FLASH_BLOCK_SIZE_64K    (64 * 1024)
+
+/* ====================================================================
+ *  OCCUPANCY MAP -- measured, not inferred
+ *
+ *  Every 4 KB sector of the 4 MB device was read and classified. Populated
+ *  regions:
+ *
+ *    0x000000-0x013FFF   config: channels, VFO, settings, cal, APRS
+ *    0x080000-0x080FFF   4 KB, single sector, contents not identified
+ *    0x090000-0x0B5FFF   boot splash, 240x320 RGB565 (0x25800 used)
+ *    0x0E0000-0x1D4FFF   GB2312 24x24 CJK font (see below)
+ *    0x200000-0x2CAFFF   resource archive (see below)
+ *    0x2CB000-0x3FFFFF   erased -- 1236 KB free, the only large free span
+ *
+ *  Everything else is erased.
+ * ==================================================================== */
+
+/* GB2312 font: 0x0E0000 - 0x1D4FFF ---------------------------------
+ *
+ * 24x24 CJK glyphs, stored as 25 columns x 3 pages of 8 rows = 75 bytes per
+ * glyph, column-major, LSB = topmost pixel of the page. The 25th column is
+ * inter-character spacing.
+ *
+ * Glyph 0 is the first GB2312 level-1 hanzi (0xB0A1), and characters follow
+ * in code order, 94 per row:
+ *
+ *     addr = FLASH_ADDR_FONT_CJK + ((hi - 0xB0) * 94 + (lo - 0xA1)) * 75
+ *
+ * Verified by fetching five characters by computed address and rendering
+ * them: 0xB0A1, 0xB5E7, 0xB9FA, 0xCCA8, 0xD6D0 came back as the expected
+ * glyphs. */
+#define FLASH_ADDR_FONT_CJK     0x0E0000
+#define FLASH_FONT_CJK_END      0x1D5000
+#define FLASH_FONT_CJK_STRIDE   75          /* bytes per glyph */
+#define FLASH_FONT_CJK_COLS     25          /* 24 drawn + 1 spacing */
+#define FLASH_FONT_CJK_ROWS     24
+#define FLASH_FONT_CJK_PAGES    3           /* 8 rows each */
+#define FLASH_FONT_CJK_BASE_HI  0xB0        /* GB2312 code of glyph 0 */
+#define FLASH_FONT_CJK_BASE_LO  0xA1
+#define FLASH_FONT_CJK_ROW_LEN  94          /* code points per GB2312 row */
+
+/* Resource archive: 0x200000 - 0x2CAFFF ----------------------------
+ *
+ * Opens with an index of 8-byte records, little-endian:
+ *
+ *     struct { uint32_t size; uint32_t offset; }
+ *
+ * terminated by an all-0xFF record. 141 entries on this radio, sizes from
+ * 278 bytes to 164,326.
+ *
+ * The offset field is biased: the stored value is 0x180000 below the real
+ * flash address. The first entry reads 0x080800 and the payload actually
+ * begins at 0x200800; the last entry ends at a stored 0x14AF82, i.e. a real
+ * 0x2CAF82 -- which is the final byte of the populated region, so the bias is
+ * confirmed at both ends.
+ *
+ *     real_addr = FLASH_ADDR_RESOURCES + (index_offset - 0x080800) + 0x800
+ *               = index_offset + FLASH_RESOURCE_OFFSET_BIAS
+ *
+ * Contents are not yet identified per entry. The size distribution (many
+ * 1-2 KB records plus a few very large ones) is consistent with voice
+ * prompts alongside a handful of bitmaps. */
+#define FLASH_ADDR_RESOURCES        0x200000
+#define FLASH_RESOURCES_END         0x2CB000
+#define FLASH_RESOURCE_OFFSET_BIAS  0x180000
+#define FLASH_RESOURCE_INDEX_ENTRY  8       /* bytes: size + offset */
+
+/* Free space: 0x2CB000 - 0x3FFFFF (1236 KB), erased and unused ----- */
+#define FLASH_ADDR_FREE             0x2CB000
 
 /* Channel memory: 0x000000 - 0x007BBF (31,680 bytes) --------------- */
 #define FLASH_ADDR_CHANNELS     0x000000

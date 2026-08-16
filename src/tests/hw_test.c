@@ -220,59 +220,38 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
     lcd_draw_string(6, y, b, col, 0x0000);
 }
 
-/* Sample one ADC channel many times and report the spread.
- *
- * A channel carrying an audio level has to move when sound is present; a
- * supply rail or a divider does not. Reporting min/max as well as the mean
- * matters because an audio input riding on a DC bias has a stable average and
- * only the swing gives it away. */
-static void adc_stats(uint8_t ch, uint16_t *mn, uint16_t *mx, uint16_t *avg)
-{
-    uint32_t sum = 0;
-    uint16_t lo = 0xFFFF, hi = 0;
-    for (uint16_t i = 0; i < 64; i++) {
-        uint16_t v = adc_read_channel(ch);
-        sum += v;
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
-    }
-    *mn = lo; *mx = hi; *avg = (uint16_t)(sum / 64);
-}
-
 void test_blinky(void)
 {
     test_debug_init();
-    dbg_println("=== ADC ch0 VOLUME RESPONSE ===");
+    dbg_println("=== GB2312 GLYPH LOOKUP ===");
 
-    /* ch4 is PA4, which is the DAC output pin -- it swings with the tone
-     * because it IS the tone, so it says nothing about an audio input.
-     * ch0 is the VOX/mic candidate. If it is really a microphone, its reading
-     * has to track how loud the speaker is; if it is floating or crosstalk, it
-     * will not. Stepping the volume separates those two. */
+    /* The 0x0E0000 region is a GB2312 24x24 font: 25 columns x 3 pages,
+     * 75 bytes per glyph, column-major, starting at the first level-1 hanzi
+     * (0xB0A1). If that is right then
+     *
+     *     addr = 0x0E0000 + ((hi - 0xB0) * 94 + (lo - 0xA1)) * 75
+     *
+     * should land on any character we name. Fetch a few and render them
+     * off-radio to check. */
+    static const uint16_t codes[] = { 0xB0A1, 0xD6D0, 0xB9FA, 0xB5E7, 0xCCA8 };
 
-    static const uint8_t vols[] = {0, 25, 50, 75, 100, 0};
+    uint8_t g[75];
 
-    for (uint8_t i = 0; i < sizeof(vols); i++) {
-        dac_audio_set_volume(vols[i]);
-        if (vols[i] == 0) dac_audio_stop();
-        else              dac_audio_play_tone(10000);
+    for (uint32_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+        uint8_t  hi = (uint8_t)(codes[i] >> 8), lo = (uint8_t)codes[i];
+        uint32_t idx = (uint32_t)(hi - 0xB0) * 94U + (uint32_t)(lo - 0xA1);
+        uint32_t addr = 0x0E0000UL + idx * 75UL;
 
-        delay_ms(1200);                  /* let any envelope detector settle */
+        spi_flash_read(addr, g, 75);
 
-        uint16_t mn, mx, avg;
-        adc_stats(0, &mn, &mx, &avg);
-        dbg_puts("vol="); dbg_dec(vols[i]);
-        dbg_puts("%  ch0 avg="); dbg_dec(avg);
-        dbg_puts(" min="); dbg_dec(mn);
-        dbg_puts(" max="); dbg_dec(mx);
-
-        adc_stats(4, &mn, &mx, &avg);
-        dbg_puts("   |ch4 swing="); dbg_dec((uint32_t)(mx - mn));
+        dbg_puts("G "); dbg_hex16(codes[i]); dbg_puts(" @0x");
+        dbg_hex16((uint16_t)(addr >> 16)); dbg_hex16((uint16_t)addr);
+        dbg_puts(" ");
+        for (uint8_t k = 0; k < 75; k++) dbg_hex8(g[k]);
         dbg_newline();
     }
 
-    dac_audio_stop();
-    dbg_println("=== DONE ===");
+    dbg_println("=== LOOKUP DONE ===");
     uint32_t hb = 0;
     while (1) { dbg_puts("hb "); dbg_dec(hb++); dbg_newline(); delay_ms(3000); }
 }
