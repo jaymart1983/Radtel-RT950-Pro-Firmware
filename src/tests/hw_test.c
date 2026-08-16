@@ -223,30 +223,49 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
 void test_blinky(void)
 {
     test_debug_init();
-    dbg_println("=== FONT REGION BOUNDARIES ===");
+    dbg_println("=== TWO MORE FONTS ===");
 
-    /* The CJK font should end where the ASCII fonts begin. GB2312 0xB0A1
-     * through 0xF7FE is 72 rows of 94, and 6768 * 75 = 0x7BE50, which puts the
-     * end of the CJK table at 0x15BE50 -- just under FLASH_ADDR_FONT_ASCII_L
-     * at 0x15C000. Dump across that seam, and dump the heads of the three
-     * ASCII fonts, to check all four bases at once. */
-    static const uint32_t spots[] = {
-        0x15BD00, 0x15BE00, 0x15BF00,     /* last CJK glyphs -> padding */
-        0x15C000, 0x15C100,               /* large ASCII */
-        0x1C3C40,                         /* medium ASCII */
-        0x1D35C8,                         /* display font */
-    };
+    /* 16x16 face: appears to start at GB2312 0xA1A1 (it begins with the symbol
+     * rows, not the hanzi), 32 bytes per glyph, base 0x15CF00.
+     *     addr = 0x15CF00 + ((hi - 0xA1) * 94 + (lo - 0xA1)) * 32
+     *
+     * 12x16 face: starts at 0xB0A1 like the 24x24 one, 24 bytes per glyph,
+     * base 0x19C1C0 (derived by assuming it ends where the medium ASCII font
+     * begins; 0x1A0000 then falls on glyph index 664 exactly, and index 664 is
+     * 0xB7A7 = the character actually rendered there).
+     *     addr = 0x19C1C0 + ((hi - 0xB0) * 94 + (lo - 0xA1)) * 24
+     *
+     * Fetch the same characters from both and render them to check. */
+    static const uint16_t codes[] = { 0xD6D0, 0xB9FA, 0xB5E7, 0xCCA8 };
 
-    uint8_t buf[256];
-    for (uint32_t i = 0; i < sizeof(spots) / sizeof(spots[0]); i++) {
-        spi_flash_read(spots[i], buf, 256);
-        dbg_puts("F 0x"); dbg_hex16((uint16_t)(spots[i] >> 16));
-        dbg_hex16((uint16_t)spots[i]); dbg_puts(" ");
-        for (uint16_t k = 0; k < 256; k++) dbg_hex8(buf[k]);
+    uint8_t g[32];
+
+    for (uint32_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+        uint8_t hi = (uint8_t)(codes[i] >> 8), lo = (uint8_t)codes[i];
+
+        /* GB2312 defines rows 0xA1-0xA9 then jumps to 0xB0; rows 0xAA-0xAF
+         * do not exist, and the table does not reserve space for them. So the
+         * hanzi start 9 rows in, not (hi - 0xA1) rows in. */
+        uint32_t i16 = (hi >= 0xB0)
+                     ? 9U * 94U + (uint32_t)(hi - 0xB0) * 94U + (uint32_t)(lo - 0xA1)
+                     : (uint32_t)(hi - 0xA1) * 94U + (uint32_t)(lo - 0xA1);
+        uint32_t a16 = 0x15CF00UL + i16 * 32UL;
+        spi_flash_read(a16, g, 32);
+        dbg_puts("A "); dbg_hex16(codes[i]); dbg_puts(" @0x");
+        dbg_hex16((uint16_t)(a16 >> 16)); dbg_hex16((uint16_t)a16); dbg_puts(" ");
+        for (uint8_t k = 0; k < 32; k++) dbg_hex8(g[k]);
+        dbg_newline();
+
+        uint32_t i12 = (uint32_t)(hi - 0xB0) * 94U + (uint32_t)(lo - 0xA1);
+        uint32_t a12 = 0x19C1C0UL + i12 * 24UL;
+        spi_flash_read(a12, g, 24);
+        dbg_puts("B "); dbg_hex16(codes[i]); dbg_puts(" @0x");
+        dbg_hex16((uint16_t)(a12 >> 16)); dbg_hex16((uint16_t)a12); dbg_puts(" ");
+        for (uint8_t k = 0; k < 24; k++) dbg_hex8(g[k]);
         dbg_newline();
     }
 
-    dbg_println("=== BOUNDARIES DONE ===");
+    dbg_println("=== FONTS DONE ===");
     uint32_t hb = 0;
     while (1) { dbg_puts("hb "); dbg_dec(hb++); dbg_newline(); delay_ms(3000); }
 }

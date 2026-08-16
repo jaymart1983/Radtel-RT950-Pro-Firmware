@@ -67,15 +67,35 @@
  *
  *   0x0E0000-0x15BED0   GB2312 24x24 CJK, 6768 glyphs, 75 B each
  *   0x15C000            ASCII large,   13x24,  39 B/glyph
- *   0x15CE80-0x1C3C3F   ~420 KB, NOT IDENTIFIED -- far more than the ~3.7 KB
- *                       of glyphs the large ASCII font needs. Likely another
- *                       CJK face (a 16x16 GB2312 table would be 216 KB), but
- *                       that is a guess and has not been checked.
+ *   0x15CF00            GB2312 16x16,  32 B/glyph  <- full GB2312, symbols too
+ *   0x19C1C0            GB2312 12x16,  24 B/glyph
  *   0x1C3C40            ASCII medium,  8x12,   12 B/glyph
  *   0x1D35C8            display font,  192 B/glyph = 32x48 exactly; only
  *                       ~6.7 KB remains before the erased zone at 0x1D5000,
  *                       so roughly 34 glyphs -- digits and symbols for the
  *                       big frequency readout, not a full ASCII set.
+ *
+ * All three CJK faces are column-major, LSB = topmost pixel of a page, and all
+ * were confirmed the same way: predict a character's address from its GB2312
+ * code, fetch those bytes, render them, and check the glyph is the one asked
+ * for. 0xD6D0, 0xB9FA, 0xB5E7 and 0xCCA8 came back as the right characters
+ * from every face.
+ *
+ * The two 0xB0A1-based faces index hanzi directly:
+ *
+ *     addr = base + ((hi - 0xB0) * 94 + (lo - 0xA1)) * stride
+ *
+ * The 16x16 face is different: it starts at 0xA1A1 and so includes the symbol
+ * rows (its glyph 0 is the ideographic space, which is why the table opens
+ * with blank bytes). GB2312 has no rows 0xAA-0xAF and the table reserves no
+ * space for them, so hanzi begin 9 rows in, not (hi - 0xA1) rows in:
+ *
+ *     idx  = (hi >= 0xB0) ? 9*94 + (hi - 0xB0)*94 + (lo - 0xA1)
+ *                         :        (hi - 0xA1)*94 + (lo - 0xA1)
+ *     addr = 0x15CF00 + idx * 32
+ *
+ * Getting that wrong is not obvious from a dump: indexing as if 0xAA-0xAF
+ * existed still lands on real, well-formed hanzi -- just the wrong ones.
  *
  * The CJK table's extent is a useful independent check on its geometry:
  * GB2312 0xB0A1..0xF7FE is 72 rows of 94 = 6768 code points, and
@@ -105,6 +125,19 @@
 #define FLASH_FONT_CJK_BASE_HI  0xB0        /* GB2312 code of glyph 0 */
 #define FLASH_FONT_CJK_BASE_LO  0xA1
 #define FLASH_FONT_CJK_ROW_LEN  94          /* code points per GB2312 row */
+
+/* 16x16 GB2312 face -- full charset, indexed from 0xA1A1 (see note above) */
+#define FLASH_ADDR_FONT_CJK16   0x15CF00
+#define FLASH_FONT_CJK16_STRIDE 32
+#define FLASH_FONT_CJK16_COLS   16
+#define FLASH_FONT_CJK16_ROWS   16
+#define FLASH_FONT_CJK16_SYMROWS 9          /* rows 0xA1-0xA9 precede the hanzi */
+
+/* 12x16 GB2312 face -- hanzi only, indexed from 0xB0A1 */
+#define FLASH_ADDR_FONT_CJK12   0x19C1C0
+#define FLASH_FONT_CJK12_STRIDE 24
+#define FLASH_FONT_CJK12_COLS   12
+#define FLASH_FONT_CJK12_ROWS   16
 
 /* Resource archive: 0x200000 - 0x2CAFFF ----------------------------
  *
