@@ -223,35 +223,30 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
 void test_blinky(void)
 {
     test_debug_init();
-    dbg_println("=== GB2312 GLYPH LOOKUP ===");
+    dbg_println("=== FONT REGION BOUNDARIES ===");
 
-    /* The 0x0E0000 region is a GB2312 24x24 font: 25 columns x 3 pages,
-     * 75 bytes per glyph, column-major, starting at the first level-1 hanzi
-     * (0xB0A1). If that is right then
-     *
-     *     addr = 0x0E0000 + ((hi - 0xB0) * 94 + (lo - 0xA1)) * 75
-     *
-     * should land on any character we name. Fetch a few and render them
-     * off-radio to check. */
-    static const uint16_t codes[] = { 0xB0A1, 0xD6D0, 0xB9FA, 0xB5E7, 0xCCA8 };
+    /* The CJK font should end where the ASCII fonts begin. GB2312 0xB0A1
+     * through 0xF7FE is 72 rows of 94, and 6768 * 75 = 0x7BE50, which puts the
+     * end of the CJK table at 0x15BE50 -- just under FLASH_ADDR_FONT_ASCII_L
+     * at 0x15C000. Dump across that seam, and dump the heads of the three
+     * ASCII fonts, to check all four bases at once. */
+    static const uint32_t spots[] = {
+        0x15BD00, 0x15BE00, 0x15BF00,     /* last CJK glyphs -> padding */
+        0x15C000, 0x15C100,               /* large ASCII */
+        0x1C3C40,                         /* medium ASCII */
+        0x1D35C8,                         /* display font */
+    };
 
-    uint8_t g[75];
-
-    for (uint32_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
-        uint8_t  hi = (uint8_t)(codes[i] >> 8), lo = (uint8_t)codes[i];
-        uint32_t idx = (uint32_t)(hi - 0xB0) * 94U + (uint32_t)(lo - 0xA1);
-        uint32_t addr = 0x0E0000UL + idx * 75UL;
-
-        spi_flash_read(addr, g, 75);
-
-        dbg_puts("G "); dbg_hex16(codes[i]); dbg_puts(" @0x");
-        dbg_hex16((uint16_t)(addr >> 16)); dbg_hex16((uint16_t)addr);
-        dbg_puts(" ");
-        for (uint8_t k = 0; k < 75; k++) dbg_hex8(g[k]);
+    uint8_t buf[256];
+    for (uint32_t i = 0; i < sizeof(spots) / sizeof(spots[0]); i++) {
+        spi_flash_read(spots[i], buf, 256);
+        dbg_puts("F 0x"); dbg_hex16((uint16_t)(spots[i] >> 16));
+        dbg_hex16((uint16_t)spots[i]); dbg_puts(" ");
+        for (uint16_t k = 0; k < 256; k++) dbg_hex8(buf[k]);
         dbg_newline();
     }
 
-    dbg_println("=== LOOKUP DONE ===");
+    dbg_println("=== BOUNDARIES DONE ===");
     uint32_t hb = 0;
     while (1) { dbg_puts("hb "); dbg_dec(hb++); dbg_newline(); delay_ms(3000); }
 }

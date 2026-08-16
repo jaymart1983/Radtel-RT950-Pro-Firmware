@@ -53,16 +53,37 @@
  *    0x000000-0x013FFF   config: channels, VFO, settings, cal, APRS
  *    0x080000-0x080FFF   4 KB, single sector, contents not identified
  *    0x090000-0x0B5FFF   boot splash, 240x320 RGB565 (0x25800 used)
- *    0x0E0000-0x1D4FFF   GB2312 24x24 CJK font (see below)
+ *    0x0E0000-0x1D4FFF   fonts -- CJK, three ASCII sets, and an
+ *                        unidentified 420 KB span (see below)
  *    0x200000-0x2CAFFF   resource archive (see below)
  *    0x2CB000-0x3FFFFF   erased -- 1236 KB free, the only large free span
  *
  *  Everything else is erased.
  * ==================================================================== */
 
-/* GB2312 font: 0x0E0000 - 0x1D4FFF ---------------------------------
+/* Font region: 0x0E0000 - 0x1D4FFF ---------------------------------
  *
- * 24x24 CJK glyphs, stored as 25 columns x 3 pages of 8 rows = 75 bytes per
+ * Not one font but several, laid out back to back:
+ *
+ *   0x0E0000-0x15BED0   GB2312 24x24 CJK, 6768 glyphs, 75 B each
+ *   0x15C000            ASCII large,   13x24,  39 B/glyph
+ *   0x15CE80-0x1C3C3F   ~420 KB, NOT IDENTIFIED -- far more than the ~3.7 KB
+ *                       of glyphs the large ASCII font needs. Likely another
+ *                       CJK face (a 16x16 GB2312 table would be 216 KB), but
+ *                       that is a guess and has not been checked.
+ *   0x1C3C40            ASCII medium,  8x12,   12 B/glyph
+ *   0x1D35C8            display font,  192 B/glyph = 32x48 exactly; only
+ *                       ~6.7 KB remains before the erased zone at 0x1D5000,
+ *                       so roughly 34 glyphs -- digits and symbols for the
+ *                       big frequency readout, not a full ASCII set.
+ *
+ * The CJK table's extent is a useful independent check on its geometry:
+ * GB2312 0xB0A1..0xF7FE is 72 rows of 94 = 6768 code points, and
+ * 6768 * 75 = 0x7BE50, which ends at 0x15BE50 -- immediately below the large
+ * ASCII font that the V0.27 disassembly independently places at 0x15C000.
+ * Measured end of non-erased data is 0x15BED0.
+ *
+ * CJK glyphs are 24x24, stored as 25 columns x 3 pages of 8 rows = 75 bytes per
  * glyph, column-major, LSB = topmost pixel of the page. The 25th column is
  * inter-character spacing.
  *
@@ -75,7 +96,8 @@
  * them: 0xB0A1, 0xB5E7, 0xB9FA, 0xCCA8, 0xD6D0 came back as the expected
  * glyphs. */
 #define FLASH_ADDR_FONT_CJK     0x0E0000
-#define FLASH_FONT_CJK_END      0x1D5000
+#define FLASH_FONT_CJK_END      0x15BED0    /* 6768 glyphs; ASCII large follows */
+#define FLASH_FONT_CJK_COUNT    6768        /* GB2312 0xB0A1..0xF7FE */
 #define FLASH_FONT_CJK_STRIDE   75          /* bytes per glyph */
 #define FLASH_FONT_CJK_COLS     25          /* 24 drawn + 1 spacing */
 #define FLASH_FONT_CJK_ROWS     24
