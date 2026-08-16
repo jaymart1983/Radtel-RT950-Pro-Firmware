@@ -627,6 +627,7 @@ static void task_cps(void)
  *  audio_diagnostic_v12 - Isolated in own stack frame to prevent
  *  main() stack bloat that causes HardFault during bk4829_init.
  * ======================================================================== */
+#ifdef AUDIO_DIAG
 __attribute__((noinline)) static void audio_diagnostic_v12(void)
 {
     dbg_puts("[AUD] === AUDIO DIAGNOSTIC V12 ===\n");
@@ -782,6 +783,7 @@ __attribute__((noinline)) static void audio_diagnostic_v12(void)
 
     dbg_puts("[AUD] === TESTS COMPLETE ===\n");
 }
+#endif /* AUDIO_DIAG */
 
 /* ======================================================================== */
 
@@ -985,8 +987,15 @@ int main(void)
         }
         IWDG_FEED();
 
-        /* === AUDIO PATH TESTS (V11) === */
+        /* The audio bring-up diagnostic. It found the faults it was written
+         * for -- the DDS buffer wrap, the DAC path routing and the amp enable
+         * sequence -- and audio has worked since. It costs about a minute of
+         * loud test tones on every debug boot, which makes it actively
+         * unpleasant to use the radio for anything else, so it is off by
+         * default. Build with -DAUDIO_DIAG to bring it back. */
+#ifdef AUDIO_DIAG
         audio_diagnostic_v12();
+#endif
     }
 
     /* Main loop - never returns */
