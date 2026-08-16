@@ -231,8 +231,18 @@ static int si4732_wait_cts(void)
      * Command responses after start-up are quick, so the long ceiling costs
      * nothing in normal use -- it is a timeout, not a delay. */
     for (int attempt = 0; attempt < 1000; attempt++) {
-        if (i2c_read_resp(&status, 1) == 0 && (status & SI4732_STATUS_CTS))
+        if (i2c_read_resp(&status, 1) == 0 && (status & SI4732_STATUS_CTS)) {
+            /* CTS alone is not success.
+             *
+             * Bit 6 is ERR: the chip is ready AND rejecting the command. Only
+             * CTS was ever checked, so every command reported success while the
+             * part was signalling an error -- POWER_UP included, which is how a
+             * failed power-up went unnoticed and left later commands returning
+             * status 0xC0 with a garbage payload. */
+            if (status & SI4732_STATUS_ERR)
+                return -2;      /* ready, but the command was rejected */
             return 0;
+        }
         delay_ms(1);
     }
     return -1;  /* timeout */
@@ -613,4 +623,84 @@ uint8_t si4732_i2c_scan(uint8_t *found, uint8_t max)
             found[n++] = a;
     }
     return n;
+}
+
+/* ========================================================================
+ *  si4732_get_rev_full - GET_REV, returning the entire 9-byte response.
+ *
+ *  si4732_get_rev() hands back only resp[1], which makes a bad response
+ *  impossible to diagnose: the status byte, firmware revision and chip
+ *  revision are all discarded. This keeps everything so a wrong part number
+ *  can be told apart from a malformed read.
+ *
+ *  Response layout: STATUS, PN, FWMAJOR, FWMINOR, PATCHH, PATCHL,
+ *                   CMPMAJOR, CMPMINOR, CHIPREV
+ * ======================================================================== */
+int si4732_get_rev_full(uint8_t *resp9)
+{
+    const uint8_t cmd[] = { SI4732_CMD_GET_REV };
+
+    if (i2c_send_cmd(cmd, sizeof(cmd)) < 0)
+        return -1;
+
+    for (int attempt = 0; attempt < 1000; attempt++) {
+        if (i2c_read_resp(resp9, 9) == 0 && (resp9[0] & SI4732_STATUS_CTS))
+            return (resp9[0] & SI4732_STATUS_ERR) ? -2 : 0;
+        delay_ms(1);
+    }
+    return -1;
+}
+
+/* ========================================================================
+ *  si4732_probe_rda5807 - is the part at 0x11 actually an RDA5807?
+ *
+ *  The Si47xx and the RDA5807 share I2C address 0x11 (0x22 write / 0x23 read)
+ *  -- the RDA's random-access mode. A bus scan cannot tell them apart, and
+ *  sending Si47xx commands to an RDA5807 gets exactly what we see: the address
+ *  ACKs, then the "response" is meaningless (status 0xC0 with ERR set, a part
+ *  number of 0x1F and everything else 0xFF).
+ *
+ *  Radtel's own RT-900 uses an RDA5807, so the same part on this radio is very
+ *  plausible.
+ *
+ *  RDA5807 register 0x00 is a fixed chip ID, 0x58xx. Reading it settles which
+ *  part is fitted. Random access: write 0x22, write the register index, restart,
+ *  read 0x23, take two bytes MSB first.
+ * ======================================================================== */
+uint16_t si4732_probe_rda5807(void)
+{
+    uint8_t hi = 0, lo = 0;
+
+    i2c_start();
+    if (i2c_write_byte(0x22)) { i2c_stop(); return 0xDEAD; }
+    if (i2c_write_byte(0x00)) { i2c_stop(); return 0xDEAD; }  /* register 0 */
+
+    i2c_start();                                   /* repeated start */
+    if (i2c_write_byte(0x23)) { i2c_stop(); return 0xDEAD; }
+    hi = i2c_read_byte(1);
+    lo = i2c_read_byte(0);
+    i2c_stop();
+
+    return (uint16_t)((hi << 8) | lo);
+}
+
+/* ========================================================================
+ *  si4732_raw_cmd - send an arbitrary command and return the raw response.
+ *
+ *  Diagnostic. POWER_UP is accepted but every later command comes back with
+ *  status 0xC0 (CTS and ERR) and a latched payload of 1F FF FF..., and the same
+ *  two bytes come back for an RDA5807-style register read -- so the part is
+ *  Si47xx-family and simply refusing whatever it is being asked.
+ *
+ *  Rather than one flash cycle per hypothesis, this lets a test try several
+ *  command forms in a single run.
+ * ======================================================================== */
+int si4732_raw_cmd(const uint8_t *cmd, uint8_t cmdlen, uint8_t *resp, uint8_t resplen)
+{
+    if (i2c_send_cmd(cmd, cmdlen) < 0)
+        return -1;
+    delay_ms(50);
+    if (i2c_read_resp(resp, resplen) < 0)
+        return -1;
+    return 0;
 }

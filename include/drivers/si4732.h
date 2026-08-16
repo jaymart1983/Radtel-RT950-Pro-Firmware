@@ -89,7 +89,12 @@
 #define SI4732_OUT_ANALOG         0x05
 
 /* ---- Status byte bits ---- */
-#define SI4732_STATUS_CTS         (1U << 7)
+#define SI4732_STATUS_CTS         (1U << 7)  /* Clear To Send: ready */
+#define SI4732_STATUS_ERR         (1U << 6)  /* Command rejected.
+                                              * Was never defined, so nothing
+                                              * checked it: commands reported
+                                              * success on CTS alone while the
+                                              * chip signalled an error. */
 
 /* ---- Tune status response flags (byte 0 of response) ---- */
 #define SI4732_TUNE_VALID         (1U << 0)
@@ -193,6 +198,16 @@ int si4732_get_rev(uint8_t *part_number);
 /* Diagnostic: probe every 7-bit I2C address, store those that ACK, return the
  * count. Used to confirm which address the receiver actually sits at. */
 uint8_t si4732_i2c_scan(uint8_t *found, uint8_t max);
+
+/* GET_REV returning the full 9-byte response, for diagnosis. */
+int si4732_get_rev_full(uint8_t *resp9);
+
+/* Read RDA5807 register 0 (chip ID, 0x58xx) -- the Si47xx and RDA5807 share
+ * I2C address 0x11, so this distinguishes them. 0xDEAD means no ACK. */
+uint16_t si4732_probe_rda5807(void);
+
+/* Diagnostic: send a raw command, read a raw response. */
+int si4732_raw_cmd(const uint8_t *cmd, uint8_t cmdlen, uint8_t *resp, uint8_t resplen);
 
 /* Read single status byte from SI4732 */
 uint8_t si4732_get_status(void);

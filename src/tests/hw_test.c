@@ -220,29 +220,58 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
     lcd_draw_string(6, y, b, col, 0x0000);
 }
 
+static void si_try(const char *what, const uint8_t *cmd, uint8_t n)
+{
+    uint8_t r[9] = {0};
+    int rc = si4732_raw_cmd(cmd, n, r, 9);
+    dbg_puts(what);
+    dbg_puts(" rc="); dbg_dec((uint32_t)(rc < 0 ? 255 : rc));
+    dbg_puts("  resp:");
+    for (uint8_t i = 0; i < 9; i++) { dbg_puts(" "); dbg_hex8(r[i]); }
+    if (r[0] & 0x40) dbg_puts("  [ERR]");
+    if (r[0] & 0x80) dbg_puts("  [CTS]");
+    dbg_newline();
+}
+
 void test_blinky(void)
 {
     test_debug_init();
-    dbg_println("=== SI4732 POWER-UP RETRY ===");
+    dbg_println("=== SI4732 COMMAND MATRIX ===");
 
-    si4732_init();
-    delay_ms(200);
+    /* Try several forms in one run instead of one flash per hypothesis.
+     * POWER_UP is accepted; everything after returns 0xC0 with a latched
+     * 1F FF FF... payload, so the question is which command form the part
+     * actually wants. */
 
-    int rc_pu = si4732_power_up_fm();
-    dbg_puts("power_up_fm rc="); dbg_dec((uint32_t)(rc_pu < 0 ? 255 : rc_pu));
-    dbg_newline();
+    si4732_init();                       /* reset pulse via PA6 */
+    delay_ms(300);
 
-    /* GET_REV returns a fixed part number for the family -- 0x32 for an
-     * Si4732 -- so a correct value here is self-verifying rather than just
-     * "some bytes came back". */
-    uint8_t rev[16] = {0};
-    int rc = si4732_get_rev(rev);
-    dbg_puts("get_rev rc="); dbg_dec((uint32_t)(rc < 0 ? 255 : rc));
-    dbg_puts(" data:");
-    for (uint8_t i = 0; i < 9; i++) { dbg_puts(" "); dbg_hex8(rev[i]); }
-    dbg_newline();
-    dbg_puts("part number = "); dbg_hex8(rev[1]);
-    dbg_println(rev[1] == 0x32 ? "  <- Si4732 CONFIRMED" : "  <- expected 0x32");
+    /* GET_REV before any power-up. Some Si47xx parts answer this in powerdown;
+     * if it works here, POWER_UP is what is putting the chip into a bad state. */
+    { const uint8_t c[] = {0x10}; si_try("GET_REV (powerdown) ", c, 1); }
+
+    /* POWER_UP, analog out, XOSCEN -- what the driver sends today. */
+    { const uint8_t c[] = {0x01, 0x10, 0x05}; si_try("PU xosc+analog      ", c, 3); }
+    { const uint8_t c[] = {0x10};             si_try("  GET_REV after     ", c, 1); }
+
+    si4732_init(); delay_ms(300);
+
+    /* POWER_UP without XOSCEN -- correct if the board clocks it externally
+     * rather than with a 32.768 kHz crystal. */
+    { const uint8_t c[] = {0x01, 0x00, 0x05}; si_try("PU no-xosc analog   ", c, 3); }
+    { const uint8_t c[] = {0x10};             si_try("  GET_REV after     ", c, 1); }
+
+    si4732_init(); delay_ms(300);
+
+    /* POWER_UP with digital output mode instead of analog. */
+    { const uint8_t c[] = {0x01, 0x10, 0x00}; si_try("PU xosc+digital     ", c, 3); }
+    { const uint8_t c[] = {0x10};             si_try("  GET_REV after     ", c, 1); }
+
+    si4732_init(); delay_ms(300);
+
+    /* CTSIEN set, as some reference drivers do. */
+    { const uint8_t c[] = {0x01, 0x90, 0x05}; si_try("PU ctsien+xosc      ", c, 3); }
+    { const uint8_t c[] = {0x10};             si_try("  GET_REV after     ", c, 1); }
 
     dbg_println("=== DONE ===");
     uint32_t hb = 0;
