@@ -757,14 +757,18 @@ void bk4829_set_squelch(uint8_t chip, uint8_t level)
 }
 
 /*
- * NOT VERIFIED. Register 0x0C reads a constant 0x0080 on this radio, so bit 1
- * is always 0 and this always reports "closed" -- including while the receiver
- * is plainly demodulating audible noise. Whatever 0x0C is, it is not a live
- * squelch status here.
+ * Bit 1 of register 0x0C. This is correct, and an earlier note here calling it
+ * unverified was wrong.
  *
- * Left in place rather than replaced with a guess: the honest fix needs a real
- * signal to calibrate against, and callers that need squelch today should
- * compare bk4829_read_rssi() against a threshold instead.
+ * It appeared stuck closed because the RF front end was not enabled: with the
+ * receive relays idle, 0x0C read a constant 0x0080 and RSSI sat at 0x37-0x3B.
+ * Asserting the receive enables (PE12/PE13) and the LNA (PB0) moved RSSI to
+ * 0x73-0x7B and 0x0C to 0x0082 -- bit 1 set. The register was reporting the
+ * truth all along: nothing was reaching the chip.
+ *
+ * Worth remembering as a pattern. A status bit that never changes looks
+ * identical whether it is broken or whether the thing it reports genuinely
+ * never happens, and the difference is upstream.
  */
 uint8_t bk4829_is_squelch_open(uint8_t chip)
 {

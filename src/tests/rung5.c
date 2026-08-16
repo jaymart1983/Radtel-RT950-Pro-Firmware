@@ -42,6 +42,8 @@
 #include "app/font.h"
 #include "app/channel.h"
 #include "app/audio.h"
+#include "drivers/gpio.h"
+#include "rt950_pinmap.h"
 #include "debug_uart.h"
 
 #include <stdint.h>
@@ -113,6 +115,54 @@ static void freq_str(uint32_t hz, char *out)
     out[i] = '\0';
 }
 
+/*
+ * Put the whole signal chain into receive.
+ *
+ * This is written out explicitly rather than calling audio_power_on(), because
+ * that plays the boot chime and the chime path does the opposite of what a
+ * receiver needs. audio_path_enable() idles every RF relay, drops BOTH BK4829s
+ * to standby, zeroes their AF output registers, and pulls PC12 low to route the
+ * DAC into the amplifier. The speaker is then wired to the tone generator, not
+ * the radio -- which is exactly the failure seen here: audible static that is
+ * amplifier noise, and no reception of a real transmission.
+ *
+ * The band selection also matters and was wrong. rf_relays_rx() in audio.c is
+ * commented "simplified - VHF default" and enables only PE12 (U3R) and PB0
+ * (V3R). GMRS is UHF at 462 MHz, and PE13 (U6R) -- the other receive enable --
+ * is never asserted. Both receive enables are asserted here; sorting out which
+ * belongs to which band is a separate job from proving the path works at all.
+ *
+ * Note the polarity: the pinmap comments call U3R/U6R active LOW, but
+ * rf_relays_idle() drives them LOW and rf_relays_rx() drives them HIGH, so in
+ * practice they are active HIGH. Following the working code over the comment.
+ */
+static void rx_audio_path(void)
+{
+    /* Transmit side off first, so nothing is ever enabled in both directions. */
+    gpio_clear_pin(GPIOE, GPIO_PIN_7);      /* U3T_EN  - TX audio relay off */
+    gpio_clear_pin(GPIOE, GPIO_PIN_14);     /* SW3T_EN - TX switch off      */
+    gpio_clear_pin(GPIOB, GPIO_PIN_1);      /* V3T_EN  - TX frontend off    */
+
+    /* Receive front end on. */
+    gpio_set_pin(GPIOE, GPIO_PIN_12);       /* U3R_EN  - RX enable          */
+    gpio_set_pin(GPIOE, GPIO_PIN_13);       /* U6R_EN  - RX enable (UHF)    */
+    gpio_set_pin(GPIOB, GPIO_PIN_0);        /* V3R_EN  - LNA on             */
+
+    /* Audio routed from the BK4829, not the DAC. PC12 HIGH is the radio path;
+     * LOW is the beep path. */
+    gpio_set_pin(BEEP_SW_PORT, BEEP_SW_PIN);
+
+    /* Amplifier rail and enable, and unmute. Without these the chain can be
+     * perfectly correct and the radio still silent. */
+    gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
+    gpio_config_pin(AMP_EN_PORT, AMP_EN_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_set_pin(AMP_EN_PORT, AMP_EN_PIN);
+    audio_speaker_unmute();
+
+    /* BK4829 audio output back on -- the beep path zeroes R47/R48. */
+    bk4829_set_af_rx(RX_CHIP);
+}
+
 /* ---- tuning ---- */
 
 /*
@@ -172,6 +222,10 @@ static void tune_current(void)
 
     for (volatile uint32_t d = 0; d < 400000UL; d++)
         ;
+
+    /* Re-assert the routing: enable_rx touches the chip's AF registers, and the
+     * relays must not be left wherever a previous state put them. */
+    rx_audio_path();
     audio_speaker_unmute();
 
     dbg_puts("[RUNG5] tuned ch=");
@@ -200,13 +254,9 @@ void rung5_init(void)
     font_draw_string(FONT_MEDIUM, X_MARGIN, Y_NOTE,
                      "receive only - never transmits", C_INFO, BG);
 
-    /* Bring up the receiver and the audio path. audio_power_on() enables the
-     * amplifier rail and unmutes the speaker; without it the chip can be
-     * perfectly tuned and the radio still silent, which would look like a
-     * tuning failure. */
     bk4829_init(RX_CHIP);
     audio_init();
-    audio_power_on();
+    rx_audio_path();
 
     dbg_puts("[RUNG5] receiver bring-up, RX only\n");
     dbg_puts("[RUNG5] chip id reg = ");
@@ -268,21 +318,37 @@ void rung5_display(void)
 
     /* RSSI and squelch, repainted only on change so a steady signal generates
      * no LCD traffic -- the panel costs ~7 ms per line of large text. */
-    uint16_t rssi = bk4829_read_rssi(RX_CHIP);
+    /* Smooth the reading and hold the peak.
+     *
+     * Raw RSSI updates far faster than anyone can read -- it was bouncing
+     * through 55-58 several times a second. A simple exponential average makes
+     * the number legible, and a decaying peak means a short transmission still
+     * leaves a visible mark instead of flickering past between repaints. */
+    static uint16_t rssi_avg;
+    static uint16_t rssi_peak;
+    uint16_t rssi_raw = bk4829_read_rssi(RX_CHIP);
 
-    /* Two squelch readings side by side: the chip's own bit, and a software
-     * threshold over RSSI. The hardware bit is stuck closed (reg 0x0C never
-     * changes), so showing both makes it obvious which one is tracking reality
-     * when a signal finally appears. The threshold is set just above the
-     * measured noise floor of 0x37-0x3B. */
-    uint8_t  sql  = (rssi > 0x45u) ? 1u : 0u;
-    uint8_t  hwsq = bk4829_is_squelch_open(RX_CHIP) ? 1u : 0u;
-    (void)hwsq;
+    rssi_avg = rssi_avg ? (uint16_t)((rssi_avg * 7u + rssi_raw) / 8u) : rssi_raw;
+    if (rssi_raw > rssi_peak)
+        rssi_peak = rssi_raw;
+    else if (rssi_peak > rssi_avg)
+        rssi_peak--;                       /* slow decay back to the floor */
+
+    uint16_t rssi = rssi_avg;
+
+    /* Squelch comes from the chip. It only started reporting once the RF front
+     * end was enabled -- before that it read closed because nothing was
+     * reaching the receiver, not because the bit was faulty. */
+    /* The chip's own squelch bit, which works now that the front end is on. */
+    uint8_t  sql  = bk4829_is_squelch_open(RX_CHIP) ? 1u : 0u;
 
     if (rssi != drawn_rssi) {
         char buf[32], num[12];
         uint8_t i = str_put(buf, 0, "RSSI ");
         u32_str(rssi, num);
+        i = str_put(buf, i, num);
+        i = str_put(buf, i, " pk ");
+        u32_str(rssi_peak, num);
         i = str_put(buf, i, num);
         pad_to(buf, i, 20);
         font_draw_string(FONT_MEDIUM, X_MARGIN, Y_RSSI, buf, C_INFO, BG);
@@ -291,7 +357,7 @@ void rung5_display(void)
 
     if (sql != drawn_sql) {
         char buf[32];
-        pad_to(buf, str_put(buf, 0, sql ? "SIGNAL (rssi>0x45)" : "noise only"), 20);
+        pad_to(buf, str_put(buf, 0, sql ? "SQL OPEN" : "SQL closed"), 20);
         font_draw_string(FONT_MEDIUM, X_MARGIN, Y_SQL, buf,
                          sql ? C_OPEN : C_SHUT, BG);
 
