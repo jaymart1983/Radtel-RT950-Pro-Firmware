@@ -370,10 +370,22 @@ void lcd_draw_string_2x(uint16_t x, uint16_t y, const char *str,
 
 void lcd_init(void)
 {
-    /* PC14 was originally thought to be an "LCD enable gate" but is actually
-     * the GREEN LED (HW confirmed). Setting it HIGH here is harmless. */
-    gpio_config_pin(GPIOC, GPIO_PIN_14, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_set_pin(GPIOC, GPIO_PIN_14);
+    /* PC14 was originally taken for an "LCD enable gate" and driven HIGH here
+     * on that belief. It is the GREEN LED -- the pinmap names it LED_GREEN_PIN,
+     * and power.c clears it on shutdown as "green LED off". The old comment
+     * called driving it HIGH harmless; it is not. It is why the green LED is
+     * lit from boot to shutdown, from inside the display driver, using raw pin
+     * numbers instead of the pinmap's own names.
+     *
+     * Configured but left LOW. Nothing here needs it, and an LED belongs to
+     * whatever decides to signal with it, not to lcd_init().
+     *
+     * If the panel goes dark after this change, then PC14 is not purely an LED
+     * after all and the original guess was closer than the pinmap -- that would
+     * be worth knowing, so this is deliberately a visible experiment rather
+     * than a silent deletion. */
+    gpio_config_pin(LED_GREEN_PORT, LED_GREEN_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_clear_pin(LED_GREEN_PORT, LED_GREEN_PIN);
 
     /* Configure control pins as push-pull outputs */
     gpio_config_pin(LCD_WR_PORT,  LCD_WR_PIN,  GPIO_MODE_OUT_50MHZ, GPIO_CNF_PP);

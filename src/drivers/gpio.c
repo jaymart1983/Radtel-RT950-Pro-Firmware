@@ -83,9 +83,17 @@ void gpio_config_pin(GPIO_TypeDef *port, uint16_t pin, uint8_t mode, uint8_t cnf
         port->CRH = reg;
     }
 
-    /* For pull-up input: set ODR bit; for pull-down: clear ODR bit */
+    /* Pull direction for an input pin is selected by the ODR bit: 1 = pull-up,
+     * 0 = pull-down. Default to pull-up; a caller wanting pull-down clears it.
+     *
+     * Written through SCR rather than as ODR |= pin. A read-modify-write of a
+     * whole ODR reverts any change another context made to the same port
+     * between the read and the write, and these ports are shared -- the LCD
+     * data bus and the keypad rows are both on GPIOD. That exact pattern
+     * corrupted the display until lcd_set_data() was changed to use CLR/SCR.
+     * There is no reason to leave the same hazard in the config path. */
     if (mode == GPIO_MODE_INPUT && cnf == GPIO_CNF_PULL) {
-        port->ODR |= pin;   /* default to pull-up; caller can clear for pull-down */
+        port->SCR = pin;
     }
 }
 

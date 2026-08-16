@@ -48,6 +48,10 @@ extern void delay_ms(uint32_t ms);
  * this is far longer than any real erase and only trips on a wedged chip. */
 #define FLASH_BUSY_TIMEOUT      5000000UL
 
+/* Spin bound for one byte on the SPI2 shift register. A byte at APB1/4 is
+ * well under a microsecond; this only trips on a dead or unclocked bus. */
+#define SPI_XFER_TIMEOUT        100000UL
+
 /* ========================================================================
  *  SPI1 is not used on the RT-950 Pro.
  *
@@ -78,11 +82,24 @@ extern void delay_ms(uint32_t ms);
 /* SPI2 full-duplex single-byte transfer */
 static uint8_t spi2_xfer_byte(uint8_t tx)
 {
-    while (!(SPI2->SR & SPI_SR_TXE))
-        ;
+    /* Bounded on both halves. spi_flash_read() has 38 callers across the app,
+     * including ones on the scheduler, so a flash chip that stops responding
+     * must not be able to hang the radio. Returns 0xFF on timeout, which is
+     * what an absent chip reads as anyway. */
+    uint32_t spins = 0;
+    while (!(SPI2->SR & SPI_SR_TXE)) {
+        if (++spins > SPI_XFER_TIMEOUT)
+            return 0xFF;
+    }
+
     SPI2->DR = tx;
-    while (!(SPI2->SR & SPI_SR_RXNE))
-        ;
+
+    spins = 0;
+    while (!(SPI2->SR & SPI_SR_RXNE)) {
+        if (++spins > SPI_XFER_TIMEOUT)
+            return 0xFF;
+    }
+
     return (uint8_t)(SPI2->DR & 0xFF);
 }
 

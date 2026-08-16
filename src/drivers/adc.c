@@ -22,6 +22,10 @@
 #include "drivers/adc.h"
 #include "drivers/gpio.h"
 
+/* Spin bound for the end-of-conversion poll. A 239.5-cycle conversion at
+ * 10 MHz is ~24 us; this is far longer and only trips on a wedged ADC. */
+#define ADC_EOC_TIMEOUT     100000UL
+
 /* ========================================================================
  *  adc_init - Enable ADC2 clock, configure pins, power on, calibrate.
  *
@@ -60,16 +64,23 @@ void adc_init(void)
         /* ~1 us at 120 MHz with loop overhead */
     }
 
-    /* Reset calibration (OEM: CR2 |= 8 @ fw 0x08022800) */
-    ADC2->CR2 |= ADC_CR2_RSTCAL;
-    while (ADC2->CR2 & ADC_CR2_RSTCAL) {
-        /* wait for reset complete */
+    /* Reset calibration (OEM: CR2 |= 8 @ fw 0x08022800).
+     * Bounded like every other hardware wait in this layer. These run before
+     * the scheduler starts, so hanging here means a radio that never boots at
+     * all -- worse to debug than a bad reading, not better. */
+    {
+        uint32_t spins = 0;
+        ADC2->CR2 |= ADC_CR2_RSTCAL;
+        while ((ADC2->CR2 & ADC_CR2_RSTCAL) && ++spins <= ADC_EOC_TIMEOUT)
+            ;
     }
 
     /* Start calibration (OEM: CR2 |= 4 @ fw 0x08022810) */
-    ADC2->CR2 |= ADC_CR2_CAL;
-    while (ADC2->CR2 & ADC_CR2_CAL) {
-        /* wait for calibration complete */
+    {
+        uint32_t spins = 0;
+        ADC2->CR2 |= ADC_CR2_CAL;
+        while ((ADC2->CR2 & ADC_CR2_CAL) && ++spins <= ADC_EOC_TIMEOUT)
+            ;
     }
 }
 
@@ -112,9 +123,21 @@ uint16_t adc_read_channel(uint8_t channel)
     /* Start conversion via SWSTART */
     ADC2->CR2 |= ADC_CR2_SWSTART;
 
-    /* Wait for end of conversion */
+    /* Wait for end of conversion, bounded.
+     *
+     * This runs from scheduler tasks (battery and audio level), so an ADC that
+     * never signals EOC -- wrong channel, clock disabled, peripheral wedged --
+     * would take the whole radio down rather than spoiling one reading. A
+     * conversion at 239.5 cycles on a 10 MHz ADC clock is about 24 us, so this
+     * bound is several orders of magnitude longer than any real conversion.
+     *
+     * Returning 0 on timeout is indistinguishable from a genuine zero reading.
+     * That is acceptable here because every caller treats the result as a level
+     * rather than a control input, and a stuck-at-zero level is visible. */
+    uint32_t spins = 0;
     while (!(ADC2->SR & ADC_SR_EOC)) {
-        /* spin */
+        if (++spins > ADC_EOC_TIMEOUT)
+            return 0;
     }
 
     /* Read and return 12-bit result */

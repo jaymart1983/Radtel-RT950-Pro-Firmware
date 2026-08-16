@@ -477,8 +477,10 @@
 #define ADC_AUDIO_PIN           ADC_VOX_PIN
 #define PC12_GPIO_PORT          BEEP_SW_PORT
 #define PC12_GPIO_PIN           BEEP_SW_PIN
-#define LCD_ENABLE_PORT         LED_GREEN_PORT
-#define LCD_ENABLE_PIN          LED_GREEN_PIN
+/* LCD_ENABLE_PORT/PIN used to alias LED_GREEN here, from a time when PC14 was
+ * believed to gate the display. It does not -- it is the green LED. The alias
+ * had no users and only made it easy to reintroduce the confusion, so it is
+ * gone. Use LED_GREEN_* directly. */
 
 /* ========================================================================
  *  GPIO Baseline Reference (from HW GPIO scan, all inputs idle)

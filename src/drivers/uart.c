@@ -41,6 +41,10 @@ _Static_assert((UART_BT_BUF_SIZE  & (UART_BT_BUF_SIZE  - 1)) == 0,
 _Static_assert((UART_CPS_BUF_SIZE & (UART_CPS_BUF_SIZE - 1)) == 0,
                "UART_CPS_BUF_SIZE must be a power of two");
 
+/* Spin bound for the blocking transmit paths. One character at 115200 baud is
+ * ~87 us; this is far longer and only trips on an unclocked UART. */
+#define UART_TX_TIMEOUT     1000000UL
+
 /* BT ring buffer (USART1) */
 static volatile uint8_t  bt_rx_buf[UART_BT_BUF_SIZE];
 static volatile uint16_t bt_rx_head;
@@ -206,10 +210,17 @@ void uart_acc_init(void)
 
 /* Blocking transmit */
 
+/* Both transmit paths are bounded. A UART whose clock is off never sets TXE,
+ * and these are called from scheduler tasks -- CPS replies and Bluetooth --
+ * so an unbounded spin turns one misconfigured peripheral into a dead radio.
+ * A dropped debug or reply byte is the better failure. */
 void uart_send_byte(USART_TypeDef *uart, uint8_t data)
 {
-    while (!(uart->SR & USART_SR_TXE))
-        ;
+    uint32_t spins = 0;
+    while (!(uart->SR & USART_SR_TXE)) {
+        if (++spins > UART_TX_TIMEOUT)
+            return;
+    }
     uart->DR = data;
 }
 
@@ -217,8 +228,12 @@ void uart_send_buf(USART_TypeDef *uart, const uint8_t *buf, uint16_t len)
 {
     for (uint16_t i = 0; i < len; i++)
         uart_send_byte(uart, buf[i]);
-    while (!(uart->SR & USART_SR_TC))
-        ;
+
+    uint32_t spins = 0;
+    while (!(uart->SR & USART_SR_TC)) {
+        if (++spins > UART_TX_TIMEOUT)
+            return;
+    }
 }
 
 /* BT ring buffer API */
