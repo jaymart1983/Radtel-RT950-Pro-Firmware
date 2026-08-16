@@ -277,7 +277,19 @@ const gps_data_t *gps_get_data(void)
 
 void USART3_IRQHandler(void)
 {
-    if (USART3->SR & USART_SR_RXNE) {
+    /* Reading SR then DR clears RXNE and every error flag together. Testing
+     * RXNE alone leaves ORE set with DR untouched, and the interrupt then
+     * re-fires forever until the watchdog resets the radio. That matters more
+     * here than on the other UARTs: the GPS streams NMEA continuously, so any
+     * stall long enough to miss one byte arms the trap.
+     *
+     * The byte in DR is still good -- an overrun means an EARLIER byte was
+     * lost, not this one -- so it is kept rather than discarded. Discarding on
+     * error is what previously broke the update handshake on UART4. */
+    uint32_t sr = USART3->SR;
+
+    if (sr & (USART_SR_RXNE | USART_SR_ORE | USART_SR_FE |
+              USART_SR_NE | USART_SR_PE)) {
         uint8_t ch = (uint8_t)(USART3->DR & 0xFF);
         uint16_t next = (rx_head + 1) % GPS_BUF_SIZE;
         if (next != rx_tail) {

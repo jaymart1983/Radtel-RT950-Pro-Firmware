@@ -44,43 +44,29 @@ extern void delay_ms(uint32_t ms);
 /* Status register bit 0 = Write In Progress */
 #define FLASH_SR_WIP            0x01
 
+/* Spin bound for the WIP poll. Each iteration is a full SPI byte exchange, so
+ * this is far longer than any real erase and only trips on a wedged chip. */
+#define FLASH_BUSY_TIMEOUT      5000000UL
+
 /* ========================================================================
- *  SPI1 - NOT USED on the RT-950 Pro
+ *  SPI1 is not used on the RT-950 Pro.
  *
- *  SPI1 peripheral (0x40013000) has ZERO references in the V0.27 OEM binary.
- *  Both BK4829 chips use GPIOE bit-bang SPI (see bk4829.c).
+ *  The SPI1 peripheral (0x40013000) has zero references in the V0.27 OEM
+ *  binary, and both BK4829 chips are driven by GPIOE bit-bang instead (see
+ *  bk4829.c). Its clock is never enabled anywhere in this firmware.
  *
- *  WARNING: PA5/PA6/PA7 PCB connections are UNKNOWN. Do NOT configure
- *  them as AF outputs - risk of shorting to unknown traces.
- *  PA7 is the BK4829 RF scan latch (BINARY VERIFIED @ 0x800DB08).
+ *  This file used to export spi1_init(), spi_xfer_byte(), spi_cs_select() and
+ *  spi_cs_deselect() as stubs. Three were empty; the fourth was a loaded gun.
+ *  spi_xfer_byte() spun on SPI1->SR waiting for TXE, and with the peripheral
+ *  clock off that register reads zero forever -- so the first caller to reach
+ *  for the "obvious" SPI helper would have hung the radio with no clue why.
+ *  All four are gone. Anything needing SPI1 must enable its clock and
+ *  configure its pins deliberately.
+ *
+ *  WARNING: the PA5/PA6/PA7 PCB connections are unknown. Do NOT configure them
+ *  as alternate-function outputs -- risk of driving unknown traces. PA7 is the
+ *  BK4829 RF scan latch (binary-verified @ 0x800DB08).
  * ======================================================================== */
-
-void spi1_init(void)
-{
-    /* NO-OP: SPI1 is not used. PA5/PA6/PA7 left in reset state.
-     * PA7 is confirmed as keypad latch - must not be reconfigured. */
-}
-
-uint8_t spi_xfer_byte(uint8_t tx)
-{
-    while (!(SPI1->SR & SPI_SR_TXE))
-        ;
-    SPI1->DR = tx;
-    while (!(SPI1->SR & SPI_SR_RXNE))
-        ;
-    return (uint8_t)(SPI1->DR & 0xFF);
-}
-
-/* SPI1 CS helpers (stub - SPI1 not used for BK4829 on RT-950 Pro) */
-void spi_cs_select(void)
-{
-    /* No dedicated SPI1 CS on RT-950 Pro */
-}
-
-void spi_cs_deselect(void)
-{
-    /* No dedicated SPI1 CS on RT-950 Pro */
-}
 
 /* ========================================================================
  *  SPI2 - External SPI flash
@@ -153,7 +139,9 @@ void spi2_init(void)
      *   Software slave management (SSM + SSI)
      *   Baud rate = APB1 / 4
      *
-     *   OEM SPI2_Init @ 0x08014000: Mode 0 via HAL config struct.
+     *   OEM SPI2_Init @ fw 0x08017000: Mode 0 via HAL config struct.
+     *   (This comment previously said 0x08014000, contradicting the file
+     *   header. 0x08017000 is the address the header and docs both use.)
      */
     SPI2->CR1 = SPI_CR1_MSTR
               | SPI_CR1_SSM
@@ -171,10 +159,20 @@ void spi2_init(void)
 
 void spi_flash_wait_busy(void)
 {
+    /* Bounded, like wait_ready() in iflash.c. An unbounded spin here means a
+     * flash chip that never clears WIP -- unpowered, unseated, or dead --
+     * takes the whole radio down with it rather than failing one operation.
+     * The bound is deliberately generous: a 4 KB sector erase is milliseconds
+     * and a chip erase is seconds, so this only catches genuine wedges. */
     flash_cs_low();
     spi2_xfer_byte(FLASH_CMD_READ_STATUS);
-    while (spi2_xfer_byte(0xFF) & FLASH_SR_WIP)
-        ;
+
+    uint32_t spins = 0;
+    while (spi2_xfer_byte(0xFF) & FLASH_SR_WIP) {
+        if (++spins > FLASH_BUSY_TIMEOUT)
+            break;
+    }
+
     flash_cs_high();
 }
 

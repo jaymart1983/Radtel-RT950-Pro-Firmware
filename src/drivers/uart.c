@@ -19,7 +19,7 @@
  * OEM UART ISR note: all USART/UART vector entries alias into CRC-16
  *   function body @ fw 0x08024E52 (ISR handler @ fw 0x08025294 is
  *   unreachable). OEM uses polled I/O. Our implementation upgrades to
- *   RXNE interrupts with 256-byte ring buffers (NVIC priorities: 5/5/6).
+ *   RXNE interrupts with 256-byte ring buffers, all at NVIC priority 1.
  *
  * OEM USART1 ring buffer @ 0x2000AF70: 140 bytes at +0x10,
  *   write index at +0x04, timeout at +0x06 (reset to 2000 per byte).
@@ -32,6 +32,14 @@
 #include "drivers/gpio.h"
 #include "rt950_pinmap.h"
 #include "cortex_m4.h"
+
+/* The ring buffers index with & (SIZE - 1) rather than a modulo, which is
+ * silently wrong for any size that is not a power of two -- reads and writes
+ * would wrap to the wrong slots instead of failing visibly. Check it here. */
+_Static_assert((UART_BT_BUF_SIZE  & (UART_BT_BUF_SIZE  - 1)) == 0,
+               "UART_BT_BUF_SIZE must be a power of two");
+_Static_assert((UART_CPS_BUF_SIZE & (UART_CPS_BUF_SIZE - 1)) == 0,
+               "UART_CPS_BUF_SIZE must be a power of two");
 
 /* BT ring buffer (USART1) */
 static volatile uint8_t  bt_rx_buf[UART_BT_BUF_SIZE];
@@ -47,7 +55,14 @@ static volatile uint16_t cps_rx_tail;
 
 void USART1_IRQHandler(void)
 {
-    if (USART1->SR & USART_SR_RXNE) {
+    /* Same flag handling as UART4 below -- see the long comment there for why
+     * the error flags must be included and why the byte must still be kept.
+     * This handler tested RXNE alone until an overrun on UART4 showed what
+     * that costs; the reasoning was never specific to UART4. */
+    uint32_t sr = USART1->SR;
+
+    if (sr & (USART_SR_RXNE | USART_SR_ORE | USART_SR_FE |
+              USART_SR_NE | USART_SR_PE)) {
         uint8_t ch = (uint8_t)(USART1->DR & 0xFF);
         uint16_t next = (bt_rx_head + 1) & (UART_BT_BUF_SIZE - 1);
         if (next != bt_rx_tail) {
@@ -118,6 +133,9 @@ void uart_gps_init(void)
     gpio_config_pin(GPS_TX_PORT, GPS_TX_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_AF_PP);
     gpio_config_pin(GPS_RX_PORT, GPS_RX_PIN, GPIO_MODE_INPUT, GPIO_CNF_FLOATING);
 
+    USART3->CR2 = 0;   /* see uart_acc_init: framing must not be inherited */
+    USART3->CR3 = 0;
+
     USART3->BRR = 6250;
     USART3->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
 
@@ -137,6 +155,9 @@ void uart_bt_init(void)
 
     gpio_config_pin(BT_TX_PORT, BT_TX_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_AF_PP);
     gpio_config_pin(BT_RX_PORT, BT_RX_PIN, GPIO_MODE_INPUT, GPIO_CNF_FLOATING);
+
+    USART1->CR2 = 0;   /* see uart_acc_init: framing must not be inherited */
+    USART1->CR3 = 0;
 
     USART1->BRR = 521;
     USART1->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
@@ -161,14 +182,18 @@ void uart_acc_init(void)
 
     /* Reset CR2/CR3 before configuring.
      *
-     * These were never written anywhere in this codebase, so the peripheral
-     * kept whatever stop-bit, clock and flow-control settings the previous
-     * owner left behind. That matters here specifically: the bootloader drives
-     * UART4 hard during a firmware upload and hands straight over to the
-     * application, so its framing configuration was still in force. The result
-     * was consistent per-byte corruption -- "tick #" always arrived as the same
+     * These were never written anywhere in this codebase, so a peripheral kept
+     * whatever stop-bit, clock and flow-control settings the previous owner
+     * left behind. UART4 is where that actually bit: the bootloader drives it
+     * hard during a firmware upload and hands straight over to the
+     * application, so its framing was still in force. The result was
+     * consistent per-byte corruption -- "tick #" always arrived as the same
      * wrong six bytes while digits and CRLF came through clean, which reads
-     * like a baud error but is not one. */
+     * like a baud error and is not one.
+     *
+     * The other two UARTs now do the same. Nothing is known to hand them over
+     * mid-configuration, but relying on that is relying on an assumption we
+     * have not tested, and this costs two register writes. */
     UART4->CR2 = 0;    /* 1 stop bit, no clock output, no LIN */
     UART4->CR3 = 0;    /* no flow control, no DMA, no smartcard/IrDA */
 

@@ -7,7 +7,7 @@
  * SPI2: External SPI flash (PB13=SCK, PB14=MISO, PB15=MOSI, PB12=CS)
  *
  * SPI2 flash bus verified from V0.27 binary:
- *   spi_xfer_byte @ fw 0x08021028: loads peripheral at 0x40003800 = SPI2
+ *   byte transfer @ fw 0x08021028: loads peripheral at 0x40003800 = SPI2
  *   Flash CS = PB12 (GPIOB pin 12, active low)
  */
 
@@ -16,25 +16,9 @@
 
 #include "at32f403a.h"
 
-/* SPI1 - BK4829 #1 RF transceiver ------------------------------------ */
-
-/*
- * spi1_init - Initialize HW SPI1 for BK4829 communication.
- * Mode 0 (CPOL=0, CPHA=0), 8-bit, master, ~7.5 MHz clock.
- */
-void spi1_init(void);
-
-/*
- * spi_xfer_byte - Full-duplex SPI1 transfer of one byte.
- * Returns the byte received while transmitting tx.
- */
-uint8_t spi_xfer_byte(uint8_t tx);
-
-/*
- * spi_cs_select / spi_cs_deselect - Assert/deassert chip-select for BK4829 #1.
- */
-void spi_cs_select(void);
-void spi_cs_deselect(void);
+/* SPI1 is not used and this header exports nothing for it. The stubs that
+ * used to live here are gone -- see the note in spi.c for why one of them was
+ * actively dangerous. */
 
 /* SPI2 - External SPI flash ------------------------------------------- */
 
