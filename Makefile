@@ -73,6 +73,7 @@ SRCS = \
 	$(SRC_DIR)/kernel/event.c \
 	$(SRC_DIR)/tests/hw_test.c \
 	$(SRC_DIR)/tests/rung1.c \
+	$(SRC_DIR)/tests/rung2.c \
 	$(SRC_DIR)/debug_uart.c
 
 OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
@@ -118,7 +119,7 @@ BTF_KEY = 00000000000000000000000000000000
 #  Build targets
 # ==========================================================================
 
-.PHONY: all clean flash btf size disasm test rung1
+.PHONY: all clean flash btf size disasm test rung1 rung2
 
 all: $(BIN) $(HEX) size
 
@@ -137,6 +138,11 @@ endif
 # else. See src/tests/rung1.c for what it is proving.
 ifdef RUNG1
 CFLAGS += -DRUNG1
+endif
+
+# Display bring-up build: make rung2
+ifdef RUNG2
+CFLAGS += -DRUNG2
 endif
 
 # Build without the soft update listener: make NOLISTENER=1
@@ -213,3 +219,9 @@ rung1:
 	@$(MAKE) all RUNG1=1 DEBUG=1
 	@echo ""
 	@echo "  Rung 1 (scheduler bring-up) built -> $(BIN)"
+
+rung2:
+	@$(MAKE) clean
+	@$(MAKE) all RUNG2=1 DEBUG=1
+	@echo ""
+	@echo "  Rung 2 (display bring-up) built -> $(BIN)"

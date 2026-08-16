@@ -66,6 +66,9 @@
 #ifdef RUNG1
 #include "tests/rung1.h"
 #endif
+#ifdef RUNG2
+#include "tests/rung2.h"
+#endif
 #include "kernel/event.h"
 
 extern uint32_t get_tick(void);
@@ -584,14 +587,14 @@ static void task_encoder(void)
     int8_t dir = encoder_poll();
     if (dir > 0) {
         dbg_puts("[ENC] CW\n");
-#ifndef RUNG1
+#if !defined(RUNG1) && !defined(RUNG2)
         audio_beep_freq(18000, 30);  /* 1800 Hz, 30 ms - rising feel */
 #endif
         event_post(EVT_ENCODER_CW, 1);
         power_reset_idle_timer();
     } else if (dir < 0) {
         dbg_puts("[ENC] CCW\n");
-#ifndef RUNG1
+#if !defined(RUNG1) && !defined(RUNG2)
         audio_beep_freq(12000, 30);  /* 1200 Hz, 30 ms - falling feel */
 #endif
         event_post(EVT_ENCODER_CCW, 1);
@@ -606,14 +609,14 @@ static void task_encoder(void)
  *   PE2 = PTT2 secondary (gpio_modes_init @ 0x0801391C, BINARY_VERIFIED)
  *   PE6 = EXT_PTT        (spk_mute_on_ptt @ 0x08019254, BINARY_VERIFIED)
  * Reports state changes via debug UART. Does NOT activate TX relays. */
-#ifndef RUNG1
+#if !defined(RUNG1) && !defined(RUNG2)
 static uint8_t prev_ptt   = 1;   /* idle HIGH (active-low) */
 static uint8_t prev_ptt2  = 1;
 static uint8_t prev_extptt = 1;
-#endif /* !RUNG1 */
+#endif /* !RUNG1 && !RUNG2 */
 
 /* Not part of the rung 1 task set -- see src/tests/rung1.c. */
-#ifndef RUNG1
+#if !defined(RUNG1) && !defined(RUNG2)
 static void task_buttons(void)
 {
     uint8_t ptt    = gpio_read_pin(PTT_PORT,     PTT_PIN)     ? 1 : 0;
@@ -635,23 +638,23 @@ static void task_buttons(void)
         dbg_puts(extptt ? "[BTN] EXT_PTT released\n" : "[BTN] EXT_PTT pressed\n");
     }
 }
-#endif /* !RUNG1 */
+#endif /* !RUNG1 && !RUNG2 */
 
 /* Not part of the rung 1 task set -- see src/tests/rung1.c. */
-#ifndef RUNG1
+#if !defined(RUNG1) && !defined(RUNG2)
 static void task_gps(void)
 {
     gps_process();
 }
-#endif /* !RUNG1 */
+#endif /* !RUNG1 && !RUNG2 */
 
 /* Not part of the rung 1 task set -- see src/tests/rung1.c. */
-#ifndef RUNG1
+#if !defined(RUNG1) && !defined(RUNG2)
 static void task_cps(void)
 {
     cps_poll();
 }
-#endif /* !RUNG1 */
+#endif /* !RUNG1 && !RUNG2 */
 
 /* ========================================================================
  *  audio_diagnostic_v12 - Isolated in own stack frame to prevent
@@ -1063,12 +1066,12 @@ int main(void)
  * tuner, and it is the entire point of the overlay.
  * ---------------------------------------------------------------------- */
 
-#ifndef RUNG1
+#if !defined(RUNG1) && !defined(RUNG2)
 static uint16_t ui_current_ch = 1;
 #endif
 
 /* Apply a committed channel selection. */
-#ifndef RUNG1
+#if !defined(RUNG1) && !defined(RUNG2)
 static void ui_commit_channel(uint16_t ch_num)
 {
     ui_current_ch = ch_num;
@@ -1079,10 +1082,10 @@ static void ui_commit_channel(uint16_t ch_num)
     if (channel_load((uint16_t)(ch_num - 1), &ch) == 0)
         channel_to_vfo(&ch, 0);
 }
-#endif /* !RUNG1 */
+#endif /* !RUNG1 && !RUNG2 */
 
 /* Not part of the rung 1 task set -- see src/tests/rung1.c. */
-#ifndef RUNG1
+#if !defined(RUNG1) && !defined(RUNG2)
 static void task_ui(void)
 {
     /* First consumer of the event queue.
@@ -1110,15 +1113,14 @@ static void task_ui(void)
         }
     }
 }
-#endif /* !RUNG1 */
+#endif /* !RUNG1 && !RUNG2 */
 
 static void app_init(void)
 {
-#ifdef RUNG1
-    /* Rung 1: scheduler bring-up. Input devices and power only -- see
-     * src/tests/rung1.c for what this is proving and why everything else is
-     * deliberately absent. */
-    dbg_puts("[RUNG1] app_init: minimal task set\n");
+#if defined(RUNG1) || defined(RUNG2)
+    /* Rungs 1 and 2 share an init: input devices and power, nothing else.
+     * Rung 2 differs only in what it draws -- see src/tests/rung2.c. */
+    dbg_puts("[RUNG] app_init: minimal task set\n");
 
     keypad_init();
     encoder_init();
@@ -1127,7 +1129,11 @@ static void app_init(void)
     power_init();
     IWDG_FEED();
 
+#ifdef RUNG1
     rung1_init();
+#else
+    rung2_init();
+#endif
     IWDG_FEED();
 
     /* Four tasks. The same task functions the full firmware uses, at the same
@@ -1135,7 +1141,11 @@ static void app_init(void)
     sched_register("encoder", task_encoder,      TICK_ENCODER_MS);
     sched_register("keypad",  task_keypad,       TICK_KEYPAD_MS);
     sched_register("pwr_btn", power_button_poll, TICK_POWER_BTN_MS);
+#ifdef RUNG1
     sched_register("rung1",   rung1_display,     TICK_DISPLAY_MS);
+#else
+    sched_register("rung2",   rung2_display,     TICK_DISPLAY_MS);
+#endif
 
 #else
 
@@ -1223,7 +1233,7 @@ static void app_init(void)
     sched_register("cps",       task_cps,              TICK_CPS_MS);
     sched_register("ui",        task_ui,               TICK_UI_MS);
 
-#endif /* RUNG1 */
+#endif /* RUNG1 || RUNG2 */
 
     dbg_puts("[DBG] app_init complete\n");
 }
