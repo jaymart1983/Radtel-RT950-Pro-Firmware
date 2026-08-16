@@ -300,8 +300,30 @@ void bk4829_init(uint8_t chip)
 
 void bk4829_set_frequency(uint8_t chip, uint32_t freq_hz)
 {
-    bk4829_write_reg(chip, 0x38, (uint16_t)(freq_hz & 0xFFFF));
-    bk4829_write_reg(chip, 0x39, (uint16_t)(freq_hz >> 16));
+    /*
+     * Registers 0x38/0x39 take the frequency in units of 10 Hz, not Hz.
+     *
+     * This wrote raw Hz, which commands the synthesiser to ten times the
+     * intended frequency -- 4.6 GHz for a 462 MHz channel. The PLL cannot lock
+     * there, so the receiver produces pure demodulated noise and never captures
+     * anything, while a transmitter a few feet away still leaks enough energy
+     * into the front end to move RSSI and flicker the squelch.
+     *
+     * That is exactly the observed behaviour: correct channel and frequency on
+     * screen, RSSI responding to a nearby key, squelch opening and closing
+     * instead of holding, static rather than voice when it opens, and a tick on
+     * carrier onset. Every one of those is what an unlocked receiver does, and
+     * none of them are audio-path faults -- which is where several flashes went
+     * looking.
+     *
+     * The OEM's own register writer does no scaling either; it takes an
+     * already-scaled value from its caller, which is why copying that function
+     * alone did not reveal the units.
+     */
+    uint32_t f10 = freq_hz / 10u;
+
+    bk4829_write_reg(chip, 0x38, (uint16_t)(f10 & 0xFFFF));
+    bk4829_write_reg(chip, 0x39, (uint16_t)(f10 >> 16));
     /* V0.27 tail-calls mode_set(1) @ 0x0801B9CC for VCO calibration */
     bk4829_write_reg(chip, 0x30, 0x0200);
     pll_settle_delay();
@@ -770,32 +792,40 @@ void bk4829_set_squelch(uint8_t chip, uint8_t level)
  * identical whether it is broken or whether the thing it reports genuinely
  * never happens, and the difference is upstream.
  */
-/* RSSI floor for squelch. Measured: antenna connected and idle sits around
- * 0x78-0x9A, a nearby transmitter pushes it past 0x90, and with the antenna
- * REMOVED it falls to about 0x34. The floor only has to separate "receiving
- * something" from "not connected to anything". */
-#define BK4829_SQL_RSSI_FLOOR   0x50u
+/*
+ * Squelch thresholds, measured with the receiver correctly locked.
+ *
+ *   idle noise floor : 130-146  (0x82-0x92)
+ *   nearby carrier   : 200+
+ *
+ * Two thresholds rather than one, because a single comparison chatters when
+ * the level sits on it. Open above 165, close below 152.
+ *
+ * Everything previously written here about bit 1 of register 0x0C being a
+ * noise flag was measured while the synthesiser was programmed to ten times
+ * the intended frequency, so the receiver never locked and those readings
+ * described an unlocked chip. With a real lock the status word reads a
+ * constant 0x0200 and bit 1 never sets at all. RSSI is the honest signal.
+ */
+#define BK4829_SQL_OPEN_LEVEL   165u
+#define BK4829_SQL_CLOSE_LEVEL  152u
 
 uint8_t bk4829_is_squelch_open(uint8_t chip)
 {
-    /*
-     * Squelch needs BOTH a quiet channel and actual signal strength.
-     *
-     * Bit 1 of 0x0C is a NOISE flag: set when the channel is noisy, cleared
-     * when a carrier captures the demodulator and the hiss falls away (FM
-     * quieting). Reading it directly reports "open" on silence, so it has to be
-     * inverted -- but inverting it alone is also wrong, and unplugging the
-     * antenna is what exposed that: with no antenna there is no noise either,
-     * the bit clears, and a disconnected radio reports a perfect signal while
-     * RSSI sits at 0x34.
-     *
-     * So: quiet AND strong. Noise alone cannot tell "captured by a carrier"
-     * from "nothing connected"; RSSI settles which it is.
-     */
-    uint8_t quiet = ((bk4829_read_reg(chip, 0x0C) >> 1) & 1u) ? 0u : 1u;
-    uint8_t loud  = (bk4829_read_rssi(chip) >= BK4829_SQL_RSSI_FLOOR) ? 1u : 0u;
+    static uint8_t open_state[2];
+    uint8_t idx = (chip < 2u) ? chip : 0u;
 
-    return (uint8_t)(quiet && loud);
+    uint16_t rssi = bk4829_read_rssi(chip);
+
+    if (open_state[idx]) {
+        if (rssi < BK4829_SQL_CLOSE_LEVEL)
+            open_state[idx] = 0u;
+    } else {
+        if (rssi > BK4829_SQL_OPEN_LEVEL)
+            open_state[idx] = 1u;
+    }
+
+    return open_state[idx];
 }
 
 /* ========================================================================
