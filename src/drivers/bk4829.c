@@ -772,7 +772,16 @@ void bk4829_set_squelch(uint8_t chip, uint8_t level)
  */
 uint8_t bk4829_is_squelch_open(uint8_t chip)
 {
-    return (bk4829_read_reg(chip, 0x0C) >> 1) & 1;
+    /* Bit 1 is a NOISE flag, so squelch-open is its inverse.
+     *
+     * Observed on the radio: with no signal the bit is SET and RSSI sits at the
+     * noise floor; when a carrier arrives from a nearby transmitter the audible
+     * hiss falls away (FM quieting) and the bit CLEARS. Reading it directly
+     * therefore reported "open" on silence and "closed" on a real signal --
+     * backwards in both directions, which is easy to miss because each reading
+     * looks self-consistent on its own.
+     */
+    return ((bk4829_read_reg(chip, 0x0C) >> 1) & 1u) ? 0u : 1u;
 }
 
 /* ========================================================================
