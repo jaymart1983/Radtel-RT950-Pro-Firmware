@@ -162,11 +162,22 @@ static void rx_audio_path(void)
     /* 2: audio switch to the radio path rather than the DAC. */
     gpio_set_pin(BEEP_SW_PORT, BEEP_SW_PIN);        /* PC12 HIGH */
 
-    /* 3: restore the BK4829 AF registers -- the beep path zeroes them. */
-    bk4829_set_af_rx(RX_CHIP);
-
-    /* 4: receiver on. */
-    bk4829_enable_rx(RX_CHIP);
+    /* 3+4: AF registers and receiver, on BOTH chips.
+     *
+     * This radio has two BK4829s and rung 5 drove only chip 0. Chip 0 reports
+     * RSSI that tracks a real transmitter and squelch that opens on the
+     * carrier, yet no modulation is audible -- which is what you would expect
+     * if the chip seeing the RF is not the chip feeding the speaker.
+     *
+     * Two receive enables exist (PE12 U3R, PE13 U6R), which suggests one chip
+     * per band, and GMRS is UHF. The OEM's own return-to-RX sequence in
+     * audio.c configures BOTH chips, which is a hint I ignored when writing
+     * this. Doing the same here, and logging both RSSIs so the hardware can say
+     * which chip is actually on the UHF path. */
+    bk4829_set_af_rx(BK4829_CHIP0);
+    bk4829_set_af_rx(BK4829_CHIP1);
+    bk4829_enable_rx(BK4829_CHIP0);
+    bk4829_enable_rx(BK4829_CHIP1);
 
     /* 5: relays to RX. TX side first so nothing is ever enabled both ways. */
     gpio_clear_pin(GPIOE, GPIO_PIN_7);              /* U3T_EN  */
@@ -232,11 +243,15 @@ static void tune_current(void)
      * moves the pop later. */
     audio_speaker_mute();
 
-    bk4829_standby(RX_CHIP);
-    bk4829_set_frequency(RX_CHIP, tuned_hz);
-    bk4829_audio_filter_config(RX_CHIP);
-    bk4829_set_af_rx(RX_CHIP);
-    bk4829_enable_rx(RX_CHIP);
+    /* Tune BOTH chips to the same frequency -- see rx_audio_path(). Whichever
+     * one owns the UHF path will then be on the right channel. */
+    bk4829_standby(BK4829_CHIP0);
+    bk4829_standby(BK4829_CHIP1);
+
+    bk4829_set_frequency(BK4829_CHIP0, tuned_hz);
+    bk4829_set_frequency(BK4829_CHIP1, tuned_hz);
+    bk4829_audio_filter_config(BK4829_CHIP0);
+    bk4829_audio_filter_config(BK4829_CHIP1);
 
     for (volatile uint32_t d = 0; d < 400000UL; d++)
         ;
@@ -322,14 +337,17 @@ void rung5_display(void)
         static uint16_t rticks;
         if (++rticks >= 30) {           /* ~1 s */
             rticks = 0;
-            static const uint8_t cand[] = { 0x0C, 0x1B, 0x63, 0x65, 0x66, 0x67, 0x68 };
-            dbg_puts("[RUNG5] regs");
-            for (uint8_t k = 0; k < sizeof(cand); k++) {
-                dbg_puts(" ");
-                dbg_hex8(cand[k]);
-                dbg_puts("=");
-                dbg_hex32(bk4829_read_reg(RX_CHIP, cand[k]));
-            }
+            /* Both chips side by side: RSSI (0x67) and the noise/status word
+             * (0x0C). The chip on the UHF path is the one whose RSSI moves when
+             * a UHF transmitter keys nearby. */
+            dbg_puts("[RUNG5] chip0 rssi=");
+            dbg_hex32(bk4829_read_reg(BK4829_CHIP0, 0x67));
+            dbg_puts(" st=");
+            dbg_hex32(bk4829_read_reg(BK4829_CHIP0, 0x0C));
+            dbg_puts("   chip1 rssi=");
+            dbg_hex32(bk4829_read_reg(BK4829_CHIP1, 0x67));
+            dbg_puts(" st=");
+            dbg_hex32(bk4829_read_reg(BK4829_CHIP1, 0x0C));
             dbg_newline();
         }
     }
