@@ -138,29 +138,47 @@ static void freq_str(uint32_t hz, char *out)
  */
 static void rx_audio_path(void)
 {
-    /* Transmit side off first, so nothing is ever enabled in both directions. */
-    gpio_clear_pin(GPIOE, GPIO_PIN_7);      /* U3T_EN  - TX audio relay off */
-    gpio_clear_pin(GPIOE, GPIO_PIN_14);     /* SW3T_EN - TX switch off      */
-    gpio_clear_pin(GPIOB, GPIO_PIN_1);      /* V3T_EN  - TX frontend off    */
+    /* This mirrors audio_path_disable() in audio.c, which is the OEM's
+     * return-to-RX sequence, with one addition. Improvising it produced two
+     * regressions worth recording.
+     *
+     * PE7 (U3T_EN) was set HIGH, on main.c's comment that HIGH means
+     * "RX/speaker mode". That killed reception outright -- RSSI stopped
+     * responding and squelch stayed closed. With PE7 LOW, as rf_relays_rx()
+     * has it, RSSI tracks a real signal and squelch toggles. audio.c is right
+     * and main.c's comment is not, at least for this path.
+     *
+     * PB8 (AMP_EN) was set HIGH. The OEM leaves it LOW on return to RX and
+     * raises it only for beeps, so PE4 is doing the real amplifier work here.
+     *
+     * The addition is PE13 (U6R_EN). rf_relays_rx() is commented "simplified -
+     * VHF default" and asserts only PE12 and PB0; GMRS is UHF at 462 MHz.
+     * Enabling PE13 is what moved RSSI from the 0x37-0x3B floor to 0x73-0x7B.
+     */
 
-    /* Receive front end on. */
-    gpio_set_pin(GPIOE, GPIO_PIN_12);       /* U3R_EN  - RX enable          */
-    gpio_set_pin(GPIOE, GPIO_PIN_13);       /* U6R_EN  - RX enable (UHF)    */
-    gpio_set_pin(GPIOB, GPIO_PIN_0);        /* V3R_EN  - LNA on             */
+    /* 1: amplifier enable off -- OEM state for RX. */
+    gpio_clear_pin(AMP_EN_PORT, AMP_EN_PIN);        /* PB8 LOW */
 
-    /* Audio routed from the BK4829, not the DAC. PC12 HIGH is the radio path;
-     * LOW is the beep path. */
-    gpio_set_pin(BEEP_SW_PORT, BEEP_SW_PIN);
+    /* 2: audio switch to the radio path rather than the DAC. */
+    gpio_set_pin(BEEP_SW_PORT, BEEP_SW_PIN);        /* PC12 HIGH */
 
-    /* Amplifier rail and enable, and unmute. Without these the chain can be
-     * perfectly correct and the radio still silent. */
-    gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
-    gpio_config_pin(AMP_EN_PORT, AMP_EN_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_set_pin(AMP_EN_PORT, AMP_EN_PIN);
-    audio_speaker_unmute();
-
-    /* BK4829 audio output back on -- the beep path zeroes R47/R48. */
+    /* 3: restore the BK4829 AF registers -- the beep path zeroes them. */
     bk4829_set_af_rx(RX_CHIP);
+
+    /* 4: receiver on. */
+    bk4829_enable_rx(RX_CHIP);
+
+    /* 5: relays to RX. TX side first so nothing is ever enabled both ways. */
+    gpio_clear_pin(GPIOE, GPIO_PIN_7);              /* U3T_EN  */
+    gpio_clear_pin(GPIOB, GPIO_PIN_1);              /* V3T_EN  */
+    gpio_clear_pin(GPIOE, GPIO_PIN_14);             /* SW3T_EN */
+    gpio_set_pin(GPIOE, GPIO_PIN_12);               /* U3R_EN  */
+    gpio_set_pin(GPIOE, GPIO_PIN_13);               /* U6R_EN  - UHF */
+    gpio_set_pin(GPIOB, GPIO_PIN_0);                /* V3R_EN  - LNA */
+
+    /* 6: amplifier rail up and speaker unmuted. */
+    gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);    /* PE4 */
+    audio_speaker_unmute();                         /* PE1 LOW */
 }
 
 /* ---- tuning ---- */
