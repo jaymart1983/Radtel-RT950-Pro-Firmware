@@ -220,59 +220,58 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
     lcd_draw_string(6, y, b, col, 0x0000);
 }
 
-static void si_try(const char *what, const uint8_t *cmd, uint8_t n)
+/* Sample one ADC channel many times and report the spread.
+ *
+ * A channel carrying an audio level has to move when sound is present; a
+ * supply rail or a divider does not. Reporting min/max as well as the mean
+ * matters because an audio input riding on a DC bias has a stable average and
+ * only the swing gives it away. */
+static void adc_stats(uint8_t ch, uint16_t *mn, uint16_t *mx, uint16_t *avg)
 {
-    uint8_t r[9] = {0};
-    int rc = si4732_raw_cmd(cmd, n, r, 9);
-    dbg_puts(what);
-    dbg_puts(" rc="); dbg_dec((uint32_t)(rc < 0 ? 255 : rc));
-    dbg_puts("  resp:");
-    for (uint8_t i = 0; i < 9; i++) { dbg_puts(" "); dbg_hex8(r[i]); }
-    if (r[0] & 0x40) dbg_puts("  [ERR]");
-    if (r[0] & 0x80) dbg_puts("  [CTS]");
-    dbg_newline();
+    uint32_t sum = 0;
+    uint16_t lo = 0xFFFF, hi = 0;
+    for (uint16_t i = 0; i < 64; i++) {
+        uint16_t v = adc_read_channel(ch);
+        sum += v;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+    }
+    *mn = lo; *mx = hi; *avg = (uint16_t)(sum / 64);
 }
 
 void test_blinky(void)
 {
     test_debug_init();
-    dbg_println("=== SI4732 COMMAND MATRIX ===");
+    dbg_println("=== ADC ch0 VOLUME RESPONSE ===");
 
-    /* Try several forms in one run instead of one flash per hypothesis.
-     * POWER_UP is accepted; everything after returns 0xC0 with a latched
-     * 1F FF FF... payload, so the question is which command form the part
-     * actually wants. */
+    /* ch4 is PA4, which is the DAC output pin -- it swings with the tone
+     * because it IS the tone, so it says nothing about an audio input.
+     * ch0 is the VOX/mic candidate. If it is really a microphone, its reading
+     * has to track how loud the speaker is; if it is floating or crosstalk, it
+     * will not. Stepping the volume separates those two. */
 
-    si4732_init();                       /* reset pulse via PA6 */
-    delay_ms(300);
+    static const uint8_t vols[] = {0, 25, 50, 75, 100, 0};
 
-    /* GET_REV before any power-up. Some Si47xx parts answer this in powerdown;
-     * if it works here, POWER_UP is what is putting the chip into a bad state. */
-    { const uint8_t c[] = {0x10}; si_try("GET_REV (powerdown) ", c, 1); }
+    for (uint8_t i = 0; i < sizeof(vols); i++) {
+        dac_audio_set_volume(vols[i]);
+        if (vols[i] == 0) dac_audio_stop();
+        else              dac_audio_play_tone(10000);
 
-    /* POWER_UP, analog out, XOSCEN -- what the driver sends today. */
-    { const uint8_t c[] = {0x01, 0x10, 0x05}; si_try("PU xosc+analog      ", c, 3); }
-    { const uint8_t c[] = {0x10};             si_try("  GET_REV after     ", c, 1); }
+        delay_ms(1200);                  /* let any envelope detector settle */
 
-    si4732_init(); delay_ms(300);
+        uint16_t mn, mx, avg;
+        adc_stats(0, &mn, &mx, &avg);
+        dbg_puts("vol="); dbg_dec(vols[i]);
+        dbg_puts("%  ch0 avg="); dbg_dec(avg);
+        dbg_puts(" min="); dbg_dec(mn);
+        dbg_puts(" max="); dbg_dec(mx);
 
-    /* POWER_UP without XOSCEN -- correct if the board clocks it externally
-     * rather than with a 32.768 kHz crystal. */
-    { const uint8_t c[] = {0x01, 0x00, 0x05}; si_try("PU no-xosc analog   ", c, 3); }
-    { const uint8_t c[] = {0x10};             si_try("  GET_REV after     ", c, 1); }
+        adc_stats(4, &mn, &mx, &avg);
+        dbg_puts("   |ch4 swing="); dbg_dec((uint32_t)(mx - mn));
+        dbg_newline();
+    }
 
-    si4732_init(); delay_ms(300);
-
-    /* POWER_UP with digital output mode instead of analog. */
-    { const uint8_t c[] = {0x01, 0x10, 0x00}; si_try("PU xosc+digital     ", c, 3); }
-    { const uint8_t c[] = {0x10};             si_try("  GET_REV after     ", c, 1); }
-
-    si4732_init(); delay_ms(300);
-
-    /* CTSIEN set, as some reference drivers do. */
-    { const uint8_t c[] = {0x01, 0x90, 0x05}; si_try("PU ctsien+xosc      ", c, 3); }
-    { const uint8_t c[] = {0x10};             si_try("  GET_REV after     ", c, 1); }
-
+    dac_audio_stop();
     dbg_println("=== DONE ===");
     uint32_t hb = 0;
     while (1) { dbg_puts("hb "); dbg_dec(hb++); dbg_newline(); delay_ms(3000); }

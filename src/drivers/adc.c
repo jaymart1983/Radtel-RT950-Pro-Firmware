@@ -6,6 +6,11 @@
  *   ADC_Read_PA0 @ fw 0x0801385C - battery voltage, channel 0, 8-bit result
  *   ADC_Init     @ fw 0x080227AC - prescaler /6, cal, SW trigger enable
  *
+ * CAUTION: the first two attributions are backwards with respect to this
+ * radio. Measurement says battery is channel 1 and the AF envelope is channel
+ * 0. The OEM naming is kept above only so those addresses stay findable; the
+ * evidence is on adc_read_battery() and adc_read_audio_level() below.
+ *
  * Both OEM read functions follow the same pattern:
  *   1. adc_regular_channel_set(ADC2, ch, seq=1, sample_time=7)  [239.5 cycles]
  *   2. adc_ordinary_software_trigger_enable(ADC2, TRUE)
@@ -117,9 +122,11 @@ uint16_t adc_read_channel(uint8_t channel)
 }
 
 /* ========================================================================
- *  adc_read_battery - Read battery voltage on PA0 (channel 0).
+ *  adc_read_battery - Read battery voltage on PA1 (channel 1).
  *
- *  OEM ADC_Read_PA0 @ fw 0x0801385C returns 8-bit (UBFX bits[11:4]).
+ *  8-bit result (UBFX bits[11:4]), the same scaling the OEM uses in
+ *  ADC_Read_PA0 @ fw 0x0801385C -- but on the channel the hardware actually
+ *  has the battery on, which is not the one that name suggests.
  * ======================================================================== */
 
 uint8_t adc_read_battery(void)
@@ -149,18 +156,49 @@ uint8_t adc_read_battery(void)
 }
 
 /* ========================================================================
- *  adc_read_audio_level - audio level.
+ *  adc_read_audio_level - AF envelope level on channel 0 (PA0).
  *
- *  WARNING: this reads channel 1, which the measurement above shows is the
- *  BATTERY, not an audio level. Both functions were reading each other's
- *  channels. Channel 4 (1627 mV) is the more likely audio candidate but has
- *  not been confirmed, so this is left as-is and flagged rather than moved on
- *  a guess -- changing it blind would trade one wrong answer for another.
+ *  Confirmed by driving the speaker and watching every channel. Playing a
+ *  1 kHz tone and stepping the volume gives:
+ *
+ *      volume     0%   25%   50%   75%  100%
+ *      ch0         1    14    48    93   143
+ *      ch4 swing  36   812  1610  2418  3231
+ *
+ *  ch4 is PA4, which is the DAC output pin -- it swings because it *is* the
+ *  tone, so it measures what we transmit, not what we hear. It looked like the
+ *  obvious answer and is not.
+ *
+ *  ch0 rises monotonically with loudness and drops back to 1 in silence, and
+ *  its min/max spread across 64 samples is only 2-3 counts. That is far too
+ *  steady for a microphone listening to a room; it is a rectified envelope
+ *  tapped off the AF line, which is also what VOX wants. It agrees with the
+ *  pinmap's PA0 = ADC2_CH0 "VOX DETECT".
+ *
+ *  So both OEM attributions in this file's header comment are swapped with
+ *  respect to the hardware: battery is ch1, audio is ch0.
+ *
+ *  The >> 4 keeps the inherited 8-bit interface, but note that the envelope
+ *  only spans about 0..145 of 4095, so this returns roughly 0..9. That is too
+ *  coarse to set a VOX threshold against -- use adc_read_audio_level_raw().
  * ======================================================================== */
 
 uint8_t adc_read_audio_level(void)
 {
-    return (uint8_t)(adc_read_channel(1) >> 4);
+    return (uint8_t)(adc_read_channel(0) >> 4);
+}
+
+/* ========================================================================
+ *  adc_read_audio_level_raw - the same envelope, undivided.
+ *
+ *  Full 12-bit reading. Measured range on this radio is about 1 (silent) to
+ *  145 (own tone at full volume), so anything building VOX or a level meter
+ *  should work from this rather than from the 8-bit form above.
+ * ======================================================================== */
+
+uint16_t adc_read_audio_level_raw(void)
+{
+    return adc_read_channel(0);
 }
 
 /* ========================================================================

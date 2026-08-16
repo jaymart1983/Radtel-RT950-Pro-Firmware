@@ -92,16 +92,26 @@ void adc_init(void);
 uint16_t adc_read_channel(uint8_t channel);
 
 /*
- * adc_read_battery - Read PA0 (ADC12_IN0) battery voltage.
- * Returns 8-bit value (bits [11:4] of 12-bit result), matching OEM.
+ * adc_read_battery - Read PA1 (ADC12_IN1) battery voltage.
+ * Returns 8-bit value (bits [11:4] of 12-bit result), matching OEM scaling.
+ * Channel confirmed by measurement, not by the OEM comments -- see adc.c.
  */
 uint8_t adc_read_battery(void);
 
 /*
- * adc_read_audio_level - Read PA1 (ADC12_IN1) audio level.
+ * adc_read_audio_level - Read PA0 (ADC12_IN0) AF envelope level.
  * Returns 8-bit value (12-bit >> 4), matching stock firmware scaling.
+ *
+ * The envelope only spans about 0..145 of 4095, so this yields roughly 0..9.
+ * For VOX thresholds or a level meter, use the raw form below instead.
  */
 uint8_t adc_read_audio_level(void);
+
+/*
+ * adc_read_audio_level_raw - the same AF envelope, full 12-bit.
+ * Measured range: ~1 in silence to ~145 at full volume on own tone.
+ */
+uint16_t adc_read_audio_level_raw(void);
 
 /*
  * adc_read_rssi - Read PA2 (ADC12_IN2) signal strength.

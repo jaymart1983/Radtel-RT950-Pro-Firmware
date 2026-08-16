@@ -173,12 +173,15 @@ void power_poll(void)
         (void)raw; (void)mv; (void)level;
     }
 
-    /* Log audio ADC level (PA1 channel 1) for VOX calibration.
-     * OEM ADC_Read_PA1 @ 0x08013820, UBFX(DR,4,8) → 8-bit. */
+    /* Log the AF envelope (PA0, channel 0) for VOX calibration. The 8-bit
+     * form only spans about 0..9, so log the raw 12-bit value beside it --
+     * that is the one a threshold can actually be set against. */
     {
-        uint8_t audio = adc_read_audio_level();
-        dbg_reg("[AUD] raw=", audio);
-        (void)audio;
+        uint8_t  audio = adc_read_audio_level();
+        uint16_t raw12 = adc_read_audio_level_raw();
+        dbg_reg("[AUD] lvl=", audio);
+        dbg_reg("  raw12=", raw12);
+        (void)audio; (void)raw12;
     }
 
     /* Auto power-off countdown */
