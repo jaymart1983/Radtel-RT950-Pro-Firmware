@@ -64,6 +64,19 @@ void font_draw_char(font_id_t font, uint16_t x, uint16_t y,
 void font_draw_string(font_id_t font, uint16_t x, uint16_t y,
                       const char *str, uint16_t fg_color, uint16_t bg_color);
 
+/*
+ * font_draw_string_prop - draw with proportional advance.
+ *
+ * Same as font_draw_string but advances by each glyph's actual ink width
+ * instead of a full cell, so narrow characters do not leave a gap. Use it for
+ * frequencies and prose; use the monospaced form for counters whose digits
+ * must not shift as they change. Column-major fonts only -- it falls back to
+ * the monospaced path for anything else.
+ */
+void font_draw_string_prop(font_id_t font, uint16_t x, uint16_t y,
+                           const char *str, uint16_t fg_color,
+                           uint16_t bg_color);
+
 /* Get the pixel width of a string */
 uint16_t font_string_width(font_id_t font, const char *str);
 

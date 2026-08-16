@@ -159,7 +159,7 @@ static void dump_config(void)
             i = str_put(buf, i, num);
             while (i < 20) buf[i++] = ' ';
             buf[i] = '\0';
-            font_draw_string(FONT_LARGE, X_MARGIN, Y_VFO(v), buf, C_VAL, BG);
+            font_draw_string_prop(FONT_LARGE, X_MARGIN, Y_VFO(v), buf, C_VAL, BG);
         }
     }
 

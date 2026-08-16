@@ -357,3 +357,93 @@ void cjk_draw_string(cjk_font_id_t font, font_id_t ascii_font,
         }
     }
 }
+
+/* ====================================================================
+ *  Proportional text
+ *
+ *  font_draw_string() advances a full cell per character, which is right for
+ *  fields whose digits must not shift as they count, and wrong for prose and
+ *  for frequencies.
+ *
+ *  The glyphs are drawn inside a fixed cell with the ink left-aligned and a
+ *  variable blank tail. In FONT_LARGE, measured on the real table, digits ink
+ *  columns 1..11 of 13 while '.' inks only columns 1..4 -- so a period is
+ *  followed by eight blank columns. "146.520" therefore renders as
+ *  "146.   520", which is not how the stock firmware looks.
+ *
+ *  Only the TRAILING blank columns are trimmed. Leading columns are kept, so
+ *  glyphs still sit where the designer put them within their cell and a column
+ *  of digits stays vertically aligned; it is purely the gap after a narrow
+ *  glyph that closes up. A blank glyph (space) has no ink at all, so it gets a
+ *  third of a cell rather than collapsing to nothing.
+ * ==================================================================== */
+
+/* Width to advance for one glyph: last inked column + 1, plus one column of
+ * separation. Returns 0 for characters the font does not contain. */
+static uint8_t glyph_advance(const font_info_t *info, uint8_t c)
+{
+    if (c == ' ')
+        return (uint8_t)(info->char_width / 3u + 1u);
+
+    if (c < info->first_char || c > info->last_char)
+        return 0;
+
+    uint32_t addr = info->flash_base +
+                    (uint32_t)(c - info->first_char) * info->bytes_per_glyph;
+
+    uint16_t len = info->bytes_per_glyph;
+    if (len > GLYPH_BUF_SIZE)
+        len = GLYPH_BUF_SIZE;
+    spi_flash_read(addr, glyph_buf, len);
+
+    uint8_t pages = (uint8_t)((info->char_height + 7u) / 8u);
+    int8_t last = -1;
+    for (uint8_t col = 0; col < info->char_width; col++) {
+        for (uint8_t p = 0; p < pages; p++) {
+            if (glyph_buf[(uint16_t)p * info->char_width + col]) {
+                last = (int8_t)col;
+                break;
+            }
+        }
+    }
+
+    if (last < 0)
+        return (uint8_t)(info->char_width / 3u + 1u);
+
+    return (uint8_t)(last + 2);      /* +1 for the column itself, +1 gap */
+}
+
+void font_draw_string_prop(font_id_t font, uint16_t x, uint16_t y,
+                           const char *str, uint16_t fg_color,
+                           uint16_t bg_color)
+{
+    const font_info_t *info = font_get_info(font);
+
+    /* Only meaningful for the column-major fonts. The row-major path packs
+     * bits differently and measuring it this way would be wrong, so fall back
+     * rather than produce something subtly misaligned. */
+    if (!info->column_major) {
+        font_draw_string(font, x, y, str, fg_color, bg_color);
+        return;
+    }
+
+    while (*str) {
+        uint8_t c = (uint8_t)*str;
+        uint8_t adv = glyph_advance(info, c);
+
+        if (x + info->char_width > LCD_WIDTH)
+            break;
+
+        font_draw_char(font, x, y, (char)c, fg_color, bg_color);
+
+        /* Blank the trimmed tail so a previous, wider glyph cannot leave
+         * fragments behind when this text is redrawn in place. */
+        if (adv < info->char_width)
+            lcd_fill_rect((uint16_t)(x + adv), y,
+                          (uint16_t)(info->char_width - adv),
+                          info->char_height, bg_color);
+
+        x += adv;
+        str++;
+    }
+}
