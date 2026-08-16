@@ -220,6 +220,39 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
     lcd_draw_string(6, y, b, col, 0x0000);
 }
 
+/* One row of the font demo: a label on the left, sample text on the right,
+ * both centred on a common horizontal band.
+ *
+ * The label and the sample are different heights -- FONT_LARGE is 24 px while
+ * the CJK faces are 24, 16 and 16 -- so anchoring both at the same top edge
+ * leaves them visibly out of step. Centring each within the band is what makes
+ * a mixed-height row line up, and it comes straight from the font metrics
+ * rather than from hand-picked offsets. */
+#define ROW_BAND 28                     /* vertical space allotted per row */
+
+static void demo_row(uint16_t band_top, const char *label,
+                     cjk_font_id_t cjk, const char *text, uint16_t colour)
+{
+    const font_info_t *lf = font_get_info(FONT_LARGE);
+
+    uint16_t ly = (uint16_t)(band_top + (ROW_BAND - lf->char_height) / 2);
+    font_draw_string(FONT_LARGE, 2, ly, label, 0xFFE0, 0x0000);
+
+    /* CJK_FONT_24 is 0, so this has to compare against the sentinel rather
+     * than test cjk for truth -- the truthiness version happens to work only
+     * because that face is also 24 px tall. */
+    uint16_t th = (cjk == CJK_FONT_COUNT) ? lf->char_height
+                                          : cjk_font_height(cjk);
+    uint16_t ty = (uint16_t)(band_top + (ROW_BAND - th) / 2);
+
+    if (text[0]) {
+        if (cjk == CJK_FONT_COUNT)
+            font_draw_string(FONT_LARGE, 44, ty, text, colour, 0x0000);
+        else
+            cjk_draw_string(cjk, FONT_LARGE, 44, ty, text, colour, 0x0000);
+    }
+}
+
 void test_blinky(void)
 {
     test_debug_init();
@@ -227,25 +260,17 @@ void test_blinky(void)
 
     lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);
 
-    /* Labels now use FONT_LARGE, which is the one ASCII face whose layout is
-     * confirmed. They were drawn with FONT_MEDIUM before and came out garbled:
-     * that font's real stride is 13 bytes and the table says 12, so every
-     * glyph after the first is read from a progressively wronger address. */
-    font_draw_string(FONT_LARGE, 2,   4, "24", 0xFFE0, 0x0000);
-    font_draw_string(FONT_LARGE, 2,  62, "16", 0xFFE0, 0x0000);
-    font_draw_string(FONT_LARGE, 2, 110, "12", 0xFFE0, 0x0000);
-    font_draw_string(FONT_LARGE, 2, 158, "AZ", 0xFFE0, 0x0000);
+    /* Bands are spaced by the tallest thing in a row (24 px) plus a gap. */
+    demo_row(  8, "24", CJK_FONT_24,
+             "\xD6\xD0\xB9\xFA\xB5\xE7\xCC\xA8", 0xFFFF);
+    demo_row( 44, "16", CJK_FONT_16,
+             "\xC6\xB5\xC2\xCA\xD0\xC5\xB5\xC0", 0x07E0);
+    demo_row( 80, "12", CJK_FONT_12,
+             "\xB2\xCB\xB5\xA5\xC9\xE8\xD6\xC3", 0x001F);
+    demo_row(116, "AZ", CJK_FONT_COUNT, "ABC 0123", 0xF81F);
 
-    cjk_draw_string(CJK_FONT_24, FONT_LARGE, 40,  20,
-                    "\xD6\xD0\xB9\xFA\xB5\xE7\xCC\xA8", 0xFFFF, 0x0000);
-    cjk_draw_string(CJK_FONT_16, FONT_LARGE, 40,  76,
-                    "\xC6\xB5\xC2\xCA\xD0\xC5\xB5\xC0", 0x07E0, 0x0000);
-    cjk_draw_string(CJK_FONT_12, FONT_LARGE, 40, 124,
-                    "\xB2\xCB\xB5\xA5\xC9\xE8\xD6\xC3", 0x001F, 0x0000);
-
-    /* Pure ASCII through the confirmed font, plus a mixed line. */
-    font_draw_string(FONT_LARGE, 40, 158, "ABC 0123", 0xF81F, 0x0000);
-    cjk_draw_string(CJK_FONT_16, FONT_LARGE, 2, 200,
+    /* Mixed ASCII and Chinese in one call, on its own line. */
+    cjk_draw_string(CJK_FONT_16, FONT_LARGE, 2, 170,
                     "RT-950 \xB5\xE7\xCC\xA8 OK", 0x07FF, 0x0000);
 
     dbg_println("=== RENDER DONE ===");
