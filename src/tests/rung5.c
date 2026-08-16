@@ -48,6 +48,29 @@
 
 #include <stdint.h>
 
+/*
+ * STATIC HUNT
+ *
+ * Chasing the missing voice directly has cost several flashes and produced
+ * ambiguous answers. The static is the easier question: it is present or it is
+ * not, and one change per flash gives an unambiguous result.
+ *
+ * STATIC_TEST selects which configuration is built:
+ *
+ *   0  normal receive (the build we have been testing)
+ *   1  receiver fully OFF -- both chips in standby with AF registers zeroed,
+ *      amplifier and routing untouched. Static here means the noise is NOT
+ *      coming from the BK4829 at all, and the amplifier input or the DAC path
+ *      is the source. Silence means the receiver is the source, which is what
+ *      demodulated noise should be.
+ *   2  as 1, but the amplifier is also disabled -- confirms the amp is what
+ *      makes any remaining noise audible.
+ *   3  receiver on, but audio switched to the DAC path (PC12 low) instead of
+ *      the radio. Static here would mean the switch is not doing what the
+ *      comments claim.
+ */
+#define STATIC_TEST 0
+
 /* Palette */
 #define BG          0x0000
 #define C_TITLE     0xFFE0
@@ -174,10 +197,37 @@ static void rx_audio_path(void)
      * audio.c configures BOTH chips, which is a hint I ignored when writing
      * this. Doing the same here, and logging both RSSIs so the hardware can say
      * which chip is actually on the UHF path. */
+#if STATIC_TEST == 1 || STATIC_TEST == 2
+    /* Receiver fully off, both chips, AF outputs zeroed. */
+    bk4829_standby(BK4829_CHIP0);
+    bk4829_standby(BK4829_CHIP1);
+    bk4829_write_reg(BK4829_CHIP0, 0x47, 0x0000);
+    bk4829_write_reg(BK4829_CHIP0, 0x48, 0x0000);
+    bk4829_write_reg(BK4829_CHIP1, 0x47, 0x0000);
+    bk4829_write_reg(BK4829_CHIP1, 0x48, 0x0000);
+#else
+    /* Chip 0 receives. Chip 1 is silenced OFF the shared analog bus.
+     *
+     * Both chips feed the same audio bus, and audio.c records the finding that
+     * matters here: "BK4829 AF output loads the analog bus even in standby
+     * unless R47/R48 are explicitly zeroed". Chip 1 is not on the antenna --
+     * measured RSSI 0x3B-0x4E against chip 0's 0x71-0x94 -- so whatever it
+     * contributes is its own noise.
+     *
+     * Enabling AF on both, which the previous build did, therefore mixed chip
+     * 1's noise into chip 0's recovered audio on the way to the speaker. That
+     * fits the symptom exactly: constant static, a tick on carrier onset
+     * getting through, and no voice.
+     *
+     * So: chip 1 to standby AND its AF registers zeroed, because standby alone
+     * is documented as insufficient. */
+    bk4829_standby(BK4829_CHIP1);
+    bk4829_write_reg(BK4829_CHIP1, 0x47, 0x0000);
+    bk4829_write_reg(BK4829_CHIP1, 0x48, 0x0000);
+
     bk4829_set_af_rx(BK4829_CHIP0);
-    bk4829_set_af_rx(BK4829_CHIP1);
     bk4829_enable_rx(BK4829_CHIP0);
-    bk4829_enable_rx(BK4829_CHIP1);
+#endif
 
     /* 5: relays to RX. TX side first so nothing is ever enabled both ways. */
     gpio_clear_pin(GPIOE, GPIO_PIN_7);              /* U3T_EN  */
@@ -188,8 +238,17 @@ static void rx_audio_path(void)
     gpio_set_pin(GPIOB, GPIO_PIN_0);                /* V3R_EN  - LNA */
 
     /* 6: amplifier rail up and speaker unmuted. */
+#if STATIC_TEST == 2
+    gpio_clear_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);  /* amp rail OFF */
+    audio_speaker_mute();
+#else
     gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);    /* PE4 */
     audio_speaker_unmute();                         /* PE1 LOW */
+#endif
+
+#if STATIC_TEST == 3
+    gpio_clear_pin(BEEP_SW_PORT, BEEP_SW_PIN);      /* PC12 LOW = DAC path */
+#endif
 }
 
 /* ---- tuning ---- */
@@ -248,10 +307,24 @@ static void tune_current(void)
     bk4829_standby(BK4829_CHIP0);
     bk4829_standby(BK4829_CHIP1);
 
+#if STATIC_TEST == 0 || STATIC_TEST == 3
+    /* Only chip 0 is tuned; chip 1 stays down and off the audio bus. */
     bk4829_set_frequency(BK4829_CHIP0, tuned_hz);
-    bk4829_set_frequency(BK4829_CHIP1, tuned_hz);
-    bk4829_audio_filter_config(BK4829_CHIP0);
-    bk4829_audio_filter_config(BK4829_CHIP1);
+#endif
+    /* audio_filter_config() is deliberately NOT called.
+     *
+     * A high-pitched tick arrives on carrier onset and nothing else gets
+     * through -- no voice, no breath, no scratching. Transients passing while
+     * steady audio does not is a filtered or clamped path, not a disconnected
+     * one, so the ten registers that function writes are the obvious suspect.
+     * They are all inherited from reverse engineering and none has been
+     * verified: 0x58 "audio filter 1", 0x70 "audio processing", 0x72 "audio
+     * deviation", 0x3F "band/BW control" and friends.
+     *
+     * Skipping it entirely is a one-variable test. If voice appears, one of
+     * those writes is wrong and they can be reintroduced one at a time. If
+     * nothing changes, the fault is elsewhere and this function is exonerated.
+     * Either answer is worth more than another guess at a register value. */
 
     for (volatile uint32_t d = 0; d < 400000UL; d++)
         ;
@@ -283,7 +356,15 @@ void rung5_init(void)
     channel_init();
 
     lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, BG);
+#if STATIC_TEST == 0
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 RX", C_TITLE, BG);
+#elif STATIC_TEST == 1
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
+#elif STATIC_TEST == 2
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST2 AMPOFF", C_TITLE, BG);
+#else
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST3 DACPATH", C_TITLE, BG);
+#endif
     font_draw_string(FONT_MEDIUM, X_MARGIN, Y_NOTE,
                      "receive only - never transmits", C_INFO, BG);
 
@@ -390,6 +471,27 @@ void rung5_display(void)
         font_draw_string(FONT_MEDIUM, X_MARGIN, Y_RSSI, buf, C_INFO, BG);
         drawn_rssi = rssi;
     }
+
+    /*
+     * Mute the speaker while squelch is closed.
+     *
+     * TEST1 settled where the static comes from: with both chips in standby and
+     * their AF registers zeroed, the speaker went silent. So the hiss is
+     * genuine demodulated noise out of chip 0, and the audio path from chip to
+     * speaker was correct the whole time.
+     *
+     * An FM receiver with no carrier hisses; real radios are quiet because
+     * squelch gates the audio. This rung never did that -- it held the speaker
+     * open permanently -- so the static was a missing feature rather than a
+     * fault, and several flashes went into hunting it as one.
+     *
+     * Gating here also helps the open question: with the noise muted, whatever
+     * arrives during a transmission is far easier to hear.
+     */
+    if (sql)
+        audio_speaker_unmute();
+    else
+        audio_speaker_mute();
 
     if (sql != drawn_sql) {
         char buf[32];
