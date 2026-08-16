@@ -311,20 +311,20 @@ static void tune_current(void)
     /* Only chip 0 is tuned; chip 1 stays down and off the audio bus. */
     bk4829_set_frequency(BK4829_CHIP0, tuned_hz);
 #endif
-    /* audio_filter_config() is deliberately NOT called.
+    /* Audio filter and AGC configuration, restored.
      *
-     * A high-pitched tick arrives on carrier onset and nothing else gets
-     * through -- no voice, no breath, no scratching. Transients passing while
-     * steady audio does not is a filtered or clamped path, not a disconnected
-     * one, so the ten registers that function writes are the obvious suspect.
-     * They are all inherited from reverse engineering and none has been
-     * verified: 0x58 "audio filter 1", 0x70 "audio processing", 0x72 "audio
-     * deviation", 0x3F "band/BW control" and friends.
+     * This was removed as a one-variable test while chasing the missing voice,
+     * and "no change" was recorded as exonerating it. That conclusion was
+     * worthless: the test ran while the synthesiser was programmed to ten times
+     * the intended frequency, so the receiver never locked and there was no
+     * demodulated audio for a filter to affect. A null result from a test whose
+     * preconditions are broken says nothing at all.
      *
-     * Skipping it entirely is a one-variable test. If voice appears, one of
-     * those writes is wrong and they can be reintroduced one at a time. If
-     * nothing changes, the fault is elsewhere and this function is exonerated.
-     * Either answer is worth more than another guess at a register value. */
+     * With the receiver locking properly these registers matter again -- they
+     * set the audio filtering, de-emphasis and AGC behaviour, which is what
+     * residual hiss on recovered audio and an unsettled first second of a
+     * transmission point to. */
+    bk4829_audio_filter_config(BK4829_CHIP0);
 
     for (volatile uint32_t d = 0; d < 400000UL; d++)
         ;
