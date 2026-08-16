@@ -76,6 +76,7 @@ SRCS = \
 	$(SRC_DIR)/tests/rung2.c \
 	$(SRC_DIR)/tests/rung3.c \
 	$(SRC_DIR)/tests/rung4.c \
+	$(SRC_DIR)/tests/rung5.c \
 	$(SRC_DIR)/debug_uart.c
 
 OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
@@ -121,7 +122,7 @@ BTF_KEY = 00000000000000000000000000000000
 #  Build targets
 # ==========================================================================
 
-.PHONY: all clean flash btf size disasm test rung1 rung2 rung3 rung4
+.PHONY: all clean flash btf size disasm test rung1 rung2 rung3 rung4 rung5
 
 all: $(BIN) $(HEX) size
 
@@ -155,6 +156,11 @@ endif
 # VFO/settings bring-up build: make rung4
 ifdef RUNG4
 CFLAGS += -DRUNG4
+endif
+
+# Receiver bring-up build (RX only): make rung5
+ifdef RUNG5
+CFLAGS += -DRUNG5
 endif
 
 # Build without the soft update listener: make NOLISTENER=1
@@ -249,3 +255,9 @@ rung4:
 	@$(MAKE) all RUNG4=1 DEBUG=1
 	@echo ""
 	@echo "  Rung 4 (VFO/settings) built -> $(BIN)"
+
+rung5:
+	@$(MAKE) clean
+	@$(MAKE) all RUNG5=1 DEBUG=1
+	@echo ""
+	@echo "  Rung 5 (receiver, RX only) built -> $(BIN)"
