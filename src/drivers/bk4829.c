@@ -770,18 +770,32 @@ void bk4829_set_squelch(uint8_t chip, uint8_t level)
  * identical whether it is broken or whether the thing it reports genuinely
  * never happens, and the difference is upstream.
  */
+/* RSSI floor for squelch. Measured: antenna connected and idle sits around
+ * 0x78-0x9A, a nearby transmitter pushes it past 0x90, and with the antenna
+ * REMOVED it falls to about 0x34. The floor only has to separate "receiving
+ * something" from "not connected to anything". */
+#define BK4829_SQL_RSSI_FLOOR   0x50u
+
 uint8_t bk4829_is_squelch_open(uint8_t chip)
 {
-    /* Bit 1 is a NOISE flag, so squelch-open is its inverse.
+    /*
+     * Squelch needs BOTH a quiet channel and actual signal strength.
      *
-     * Observed on the radio: with no signal the bit is SET and RSSI sits at the
-     * noise floor; when a carrier arrives from a nearby transmitter the audible
-     * hiss falls away (FM quieting) and the bit CLEARS. Reading it directly
-     * therefore reported "open" on silence and "closed" on a real signal --
-     * backwards in both directions, which is easy to miss because each reading
-     * looks self-consistent on its own.
+     * Bit 1 of 0x0C is a NOISE flag: set when the channel is noisy, cleared
+     * when a carrier captures the demodulator and the hiss falls away (FM
+     * quieting). Reading it directly reports "open" on silence, so it has to be
+     * inverted -- but inverting it alone is also wrong, and unplugging the
+     * antenna is what exposed that: with no antenna there is no noise either,
+     * the bit clears, and a disconnected radio reports a perfect signal while
+     * RSSI sits at 0x34.
+     *
+     * So: quiet AND strong. Noise alone cannot tell "captured by a carrier"
+     * from "nothing connected"; RSSI settles which it is.
      */
-    return ((bk4829_read_reg(chip, 0x0C) >> 1) & 1u) ? 0u : 1u;
+    uint8_t quiet = ((bk4829_read_reg(chip, 0x0C) >> 1) & 1u) ? 0u : 1u;
+    uint8_t loud  = (bk4829_read_rssi(chip) >= BK4829_SQL_RSSI_FLOOR) ? 1u : 0u;
+
+    return (uint8_t)(quiet && loud);
 }
 
 /* ========================================================================
