@@ -18,7 +18,12 @@
  *   CJK Medium   @ SPI 0x199E80, 24 B/glyph  (pool @ fw 0x08025820)
  *   CJK Tiny     @ SPI 0x1986C0, 16 B/glyph  (pool @ fw 0x08025974)
  *
- * CJK index formula (GB2312): (byte1 - 0xA1) * 94 + (byte2 - 0xA1)
+ * CJK index formula: the line that used to sit here said
+ *   (byte1 - 0xA1) * 94 + (byte2 - 0xA1)
+ * for every face. Hardware testing says otherwise -- see cjk_font_table in
+ * font.c. Only the 16x16 face is based at 0xA1A1 at all, and even it skips the
+ * undefined GB2312 rows 0xAA-0xAF. The addresses above came from literal pools
+ * and are mostly right; the formula was an assumption.
  * ASCII glyph addr: base + (char - 0x20) * bytes_per_glyph
  *   Large example: r2*7 + r2*32 = r2*39 (rsb r0,r2,r2,lsl#3; add.w)
  */
@@ -60,5 +65,36 @@ void font_draw_string(font_id_t font, uint16_t x, uint16_t y,
 
 /* Get the pixel width of a string */
 uint16_t font_string_width(font_id_t font, const char *str);
+
+/* ---------------------------------------------------------------- *
+ *  GB2312 (Chinese) text
+ *
+ *  Stored in a different format from the ASCII fonts above: column-major,
+ *  one byte per 8 vertical pixels, LSB = topmost pixel of its page. The
+ *  ASCII fonts are row-major MSB-first, so these need their own renderer.
+ * ---------------------------------------------------------------- */
+
+typedef enum {
+    CJK_FONT_24 = 0,    /* 24x24, 75 B/glyph, hanzi only  */
+    CJK_FONT_16,        /* 16x16, 32 B/glyph, full charset */
+    CJK_FONT_12,        /* 12x16, 24 B/glyph, hanzi only  */
+    CJK_FONT_COUNT,
+} cjk_font_id_t;
+
+/* Pixel dimensions of a CJK face (width excludes any spacing column). */
+uint8_t cjk_font_width(cjk_font_id_t font);
+uint8_t cjk_font_height(cjk_font_id_t font);
+
+/* Draw one GB2312 double-byte character. Returns the width advanced, or 0 if
+ * the code point is not in this face. */
+uint8_t cjk_draw_char(cjk_font_id_t font, uint16_t x, uint16_t y,
+                      uint8_t hi, uint8_t lo,
+                      uint16_t fg_color, uint16_t bg_color);
+
+/* Draw a GB2312-encoded string. Bytes < 0x80 are drawn with the given ASCII
+ * font; 0xA1-0xF7 lead bytes are taken as double-byte characters. */
+void cjk_draw_string(cjk_font_id_t font, font_id_t ascii_font,
+                     uint16_t x, uint16_t y, const char *str,
+                     uint16_t fg_color, uint16_t bg_color);
 
 #endif /* APP_FONT_H */

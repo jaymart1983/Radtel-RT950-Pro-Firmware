@@ -151,3 +151,144 @@ uint16_t font_string_width(font_id_t font, const char *str)
     }
     return count * info->char_width;
 }
+
+/* ====================================================================
+ *  GB2312 rendering
+ *
+ *  The CJK faces are stored column-major: byte N of a page covers column N,
+ *  bit 0 is the topmost pixel of that page, and pages stack downward. This is
+ *  the opposite convention from the ASCII fonts above, which are row-major and
+ *  MSB-first, so they cannot share a renderer.
+ *
+ *  Every parameter below was confirmed on hardware by predicting a
+ *  character's address from its GB2312 code, reading those bytes and checking
+ *  the glyph came out as the character asked for. 0xD6D0, 0xB9FA, 0xB5E7 and
+ *  0xCCA8 (中 国 电 台) render correctly from all three faces.
+ *
+ *  Two of the faces index hanzi from 0xB0A1. The 16x16 face instead starts at
+ *  0xA1A1 and carries the symbol rows, and GB2312 has no rows 0xAA-0xAF -- the
+ *  table reserves no space for them, so hanzi begin 9 rows in. Indexing as if
+ *  those rows existed still produces real, well-formed hanzi, just the wrong
+ *  ones, which is exactly why that error is worth a comment.
+ *
+ *  Note: font.h previously stated a single index formula
+ *  (byte1 - 0xA1) * 94 + (byte2 - 0xA1) for all faces, and gave the 24 B/glyph
+ *  face a base of 0x199E80. Neither survives testing -- that base is 4 rows
+ *  (0x2340 bytes) below the one that actually works. The addresses in that
+ *  comment came from literal pools and are broadly right; the formula did not.
+ * ==================================================================== */
+
+typedef struct {
+    uint32_t flash_base;
+    uint8_t  width;          /* drawn pixels */
+    uint8_t  height;
+    uint8_t  cols;           /* stored columns, may exceed width (spacing) */
+    uint8_t  pages;          /* 8 rows each */
+    uint16_t stride;         /* bytes per glyph */
+    uint8_t  base_hi;        /* GB2312 lead byte of glyph 0 */
+    uint8_t  sym_rows;       /* rows before the hanzi (0 if hanzi-only) */
+} cjk_font_t;
+
+static const cjk_font_t cjk_font_table[CJK_FONT_COUNT] = {
+    [CJK_FONT_24] = { FLASH_ADDR_FONT_CJK,   24, 24, 25, 3, 75, 0xB0, 0 },
+    [CJK_FONT_16] = { FLASH_ADDR_FONT_CJK16, 16, 16, 16, 2, 32, 0xA1, 9 },
+    [CJK_FONT_12] = { FLASH_ADDR_FONT_CJK12, 12, 16, 12, 2, 24, 0xB0, 0 },
+};
+
+static const cjk_font_t *cjk_get(cjk_font_id_t font)
+{
+    if (font >= CJK_FONT_COUNT)
+        return &cjk_font_table[CJK_FONT_16];
+    return &cjk_font_table[font];
+}
+
+uint8_t cjk_font_width(cjk_font_id_t font)  { return cjk_get(font)->width;  }
+uint8_t cjk_font_height(cjk_font_id_t font) { return cjk_get(font)->height; }
+
+/* Glyph index for a GB2312 code point, or -1 if this face does not hold it. */
+static int32_t cjk_index(const cjk_font_t *f, uint8_t hi, uint8_t lo)
+{
+    if (hi < 0xA1 || hi > 0xF7 || lo < 0xA1 || lo > 0xFE)
+        return -1;
+    /* Rows 0xAA-0xAF are not assigned by GB2312 and occupy no table space. */
+    if (hi >= 0xAA && hi <= 0xAF)
+        return -1;
+
+    if (f->base_hi == 0xB0) {
+        if (hi < 0xB0)
+            return -1;                  /* hanzi-only face */
+        return (int32_t)((uint32_t)(hi - 0xB0) * 94U + (uint32_t)(lo - 0xA1));
+    }
+
+    /* Based at 0xA1A1, with the hanzi packed straight after the symbol rows. */
+    if (hi >= 0xB0)
+        return (int32_t)((uint32_t)f->sym_rows * 94U +
+                         (uint32_t)(hi - 0xB0) * 94U + (uint32_t)(lo - 0xA1));
+    return (int32_t)((uint32_t)(hi - 0xA1) * 94U + (uint32_t)(lo - 0xA1));
+}
+
+uint8_t cjk_draw_char(cjk_font_id_t font, uint16_t x, uint16_t y,
+                      uint8_t hi, uint8_t lo,
+                      uint16_t fg_color, uint16_t bg_color)
+{
+    const cjk_font_t *f = cjk_get(font);
+
+    int32_t idx = cjk_index(f, hi, lo);
+    if (idx < 0)
+        return 0;
+
+    uint16_t need = f->stride;
+    if (need > GLYPH_BUF_SIZE)
+        need = GLYPH_BUF_SIZE;
+    spi_flash_read(f->flash_base + (uint32_t)idx * f->stride, glyph_buf, need);
+
+    lcd_set_window(x, y,
+                   (uint16_t)(x + f->width - 1),
+                   (uint16_t)(y + f->height - 1));
+    lcd_gram_write();
+
+    /* Walk rows for the LCD's benefit, but index the source column-major. */
+    for (uint8_t row = 0; row < f->height; row++) {
+        uint8_t page = (uint8_t)(row >> 3);
+        uint8_t mask = (uint8_t)(1U << (row & 7));
+        const uint8_t *pagep = &glyph_buf[(uint16_t)page * f->cols];
+
+        for (uint8_t col = 0; col < f->width; col++) {
+            uint16_t px = (pagep[col] & mask) ? fg_color : bg_color;
+            lcd_write_data((uint8_t)(px >> 8));
+            lcd_write_data((uint8_t)(px & 0xFF));
+        }
+    }
+
+    return f->width;
+}
+
+void cjk_draw_string(cjk_font_id_t font, font_id_t ascii_font,
+                     uint16_t x, uint16_t y, const char *str,
+                     uint16_t fg_color, uint16_t bg_color)
+{
+    const font_info_t *ai = font_get_info(ascii_font);
+    const cjk_font_t  *f  = cjk_get(font);
+
+    while (*str) {
+        uint8_t c = (uint8_t)*str;
+
+        if (c >= 0xA1 && c <= 0xF7 && (uint8_t)str[1] >= 0xA1) {
+            if (x + f->width > LCD_WIDTH)
+                break;
+            uint8_t adv = cjk_draw_char(font, x, y, c, (uint8_t)str[1],
+                                        fg_color, bg_color);
+            /* Skip the pair even when the face has no glyph for it, otherwise
+             * the trail byte gets re-read as a fresh lead byte and the rest of
+             * the string renders as garbage. */
+            x += adv ? adv : f->width;
+            str += 2;
+        } else {
+            if (x + ai->char_width > LCD_WIDTH)
+                break;
+            font_draw_char(ascii_font, x, y, *str, fg_color, bg_color);
+            x += ai->char_width;
+            str++;
+        }
+    }
+}

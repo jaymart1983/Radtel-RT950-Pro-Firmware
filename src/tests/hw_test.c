@@ -223,49 +223,41 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
 void test_blinky(void)
 {
     test_debug_init();
-    dbg_println("=== TWO MORE FONTS ===");
+    dbg_println("=== CJK TEXT RENDER ===");
 
-    /* 16x16 face: appears to start at GB2312 0xA1A1 (it begins with the symbol
-     * rows, not the hanzi), 32 bytes per glyph, base 0x15CF00.
-     *     addr = 0x15CF00 + ((hi - 0xA1) * 94 + (lo - 0xA1)) * 32
-     *
-     * 12x16 face: starts at 0xB0A1 like the 24x24 one, 24 bytes per glyph,
-     * base 0x19C1C0 (derived by assuming it ends where the medium ASCII font
-     * begins; 0x1A0000 then falls on glyph index 664 exactly, and index 664 is
-     * 0xB7A7 = the character actually rendered there).
-     *     addr = 0x19C1C0 + ((hi - 0xB0) * 94 + (lo - 0xA1)) * 24
-     *
-     * Fetch the same characters from both and render them to check. */
-    static const uint16_t codes[] = { 0xD6D0, 0xB9FA, 0xB5E7, 0xCCA8 };
+    /* Draw GB2312 text in all three faces. The addresses and the column-major
+     * bit layout were verified by fetching glyphs and rendering them off-radio;
+     * this is the same maths running on the LCD, which is the part that
+     * off-radio checking cannot prove. */
 
-    uint8_t g[32];
+    lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);   /* black */
 
-    for (uint32_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
-        uint8_t hi = (uint8_t)(codes[i] >> 8), lo = (uint8_t)codes[i];
+    /* Labels in ASCII so it is obvious which row is which face. */
+    font_draw_string(FONT_MEDIUM, 4,   4, "24x24", 0xFFE0, 0x0000);
+    font_draw_string(FONT_MEDIUM, 4,  62, "16x16", 0xFFE0, 0x0000);
+    font_draw_string(FONT_MEDIUM, 4, 110, "12x16", 0xFFE0, 0x0000);
+    font_draw_string(FONT_MEDIUM, 4, 158, "mixed", 0xFFE0, 0x0000);
 
-        /* GB2312 defines rows 0xA1-0xA9 then jumps to 0xB0; rows 0xAA-0xAF
-         * do not exist, and the table does not reserve space for them. So the
-         * hanzi start 9 rows in, not (hi - 0xA1) rows in. */
-        uint32_t i16 = (hi >= 0xB0)
-                     ? 9U * 94U + (uint32_t)(hi - 0xB0) * 94U + (uint32_t)(lo - 0xA1)
-                     : (uint32_t)(hi - 0xA1) * 94U + (uint32_t)(lo - 0xA1);
-        uint32_t a16 = 0x15CF00UL + i16 * 32UL;
-        spi_flash_read(a16, g, 32);
-        dbg_puts("A "); dbg_hex16(codes[i]); dbg_puts(" @0x");
-        dbg_hex16((uint16_t)(a16 >> 16)); dbg_hex16((uint16_t)a16); dbg_puts(" ");
-        for (uint8_t k = 0; k < 32; k++) dbg_hex8(g[k]);
-        dbg_newline();
+    /* 中国 电台 -- 0xD6D0 0xB9FA 0xB5E7 0xCCA8 */
+    cjk_draw_string(CJK_FONT_24, FONT_MEDIUM, 60,  20,
+                    "\xD6\xD0\xB9\xFA\xB5\xE7\xCC\xA8", 0xFFFF, 0x0000);
 
-        uint32_t i12 = (uint32_t)(hi - 0xB0) * 94U + (uint32_t)(lo - 0xA1);
-        uint32_t a12 = 0x19C1C0UL + i12 * 24UL;
-        spi_flash_read(a12, g, 24);
-        dbg_puts("B "); dbg_hex16(codes[i]); dbg_puts(" @0x");
-        dbg_hex16((uint16_t)(a12 >> 16)); dbg_hex16((uint16_t)a12); dbg_puts(" ");
-        for (uint8_t k = 0; k < 24; k++) dbg_hex8(g[k]);
-        dbg_newline();
-    }
+    /* 频率 信道 */
+    cjk_draw_string(CJK_FONT_16, FONT_MEDIUM, 60,  76,
+                    "\xC6\xB5\xC2\xCA\xD0\xC5\xB5\xC0", 0x07E0, 0x0000);
 
-    dbg_println("=== FONTS DONE ===");
+    /* 菜单 设置 */
+    cjk_draw_string(CJK_FONT_12, FONT_MEDIUM, 60, 124,
+                    "\xB2\xCB\xB5\xA5\xC9\xE8\xD6\xC3", 0x001F, 0x0000);
+
+    /* Mixed ASCII and Chinese through the one call, to check the lead-byte
+     * detection and the advance widths line up. */
+    cjk_draw_string(CJK_FONT_16, FONT_MEDIUM, 60, 172,
+                    "RT-950 \xB5\xE7\xCC\xA8 OK", 0xF81F, 0x0000);
+
+    dbg_println("drawn; check the screen");
+    dbg_println("=== RENDER DONE ===");
+
     uint32_t hb = 0;
     while (1) { dbg_puts("hb "); dbg_dec(hb++); dbg_newline(); delay_ms(3000); }
 }
