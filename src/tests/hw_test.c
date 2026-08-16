@@ -223,42 +223,28 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
 void test_blinky(void)
 {
     test_debug_init();
-    dbg_println("=== ALL FONTS ===");
+    dbg_println("=== DISPLAY FONT REGION ===");
 
-    lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);
+    /* FONT_DISPLAY renders as noise at every geometry tried, and the OEM's
+     * companion address does not divide evenly by any candidate glyph size --
+     * which points at the base being wrong rather than the layout. Roughly
+     * 60 KB between the end of the medium table (0x1C46C0) and the claimed
+     * base is unaccounted for, so dump across it and find the real table. */
+    static const uint32_t blocks[] = { 0x1CC000, 0x1D0000, 0x1D2000, 0x1D4000 };
 
-    /* Every font this firmware knows about, drawn with its current geometry.
-     * LARGE and the three CJK faces are confirmed; MEDIUM, SMALL and DISPLAY
-     * are newly measured and are what this screen exists to check. */
+    uint8_t buf[256];
+    for (uint32_t r = 0; r < sizeof(blocks) / sizeof(blocks[0]); r++) {
+        dbg_puts("BLOCK 0x"); dbg_hex16((uint16_t)(blocks[r] >> 16));
+        dbg_hex16((uint16_t)blocks[r]); dbg_newline();
+        for (uint32_t off = 0; off < 8192UL; off += 256) {
+            spi_flash_read(blocks[r] + off, buf, 256);
+            dbg_puts("D");
+            for (uint16_t k = 0; k < 256; k++) dbg_hex8(buf[k]);
+            dbg_newline();
+        }
+    }
 
-    /* LARGE 13x24 -- confirmed working. Reference for the others. */
-    font_draw_string(FONT_LARGE,  2,   2, "LARGE ABC 012", 0xFFE0, 0x0000);
-
-    /* MEDIUM 13x8, first_char 0x21. Includes a space to exercise the
-     * no-glyph-for-space path. */
-    font_draw_string(FONT_MEDIUM, 2,  30, "MEDIUM ABC abc 0123456789", 0x07E0, 0x0000);
-    font_draw_string(FONT_MEDIUM, 2,  42, "!\"#$%&'()*+,-./:;<=>?@", 0x07E0, 0x0000);
-
-    /* SMALL currently aliases MEDIUM -- these two lines should look identical. */
-    font_draw_string(FONT_SMALL,  2,  56, "SMALL ABC abc 0123456789", 0x07FF, 0x0000);
-
-    /* DISPLAY 32x48, digits only. */
-    font_draw_string(FONT_DISPLAY, 2,  74, "012", 0xF81F, 0x0000);
-    font_draw_string(FONT_DISPLAY, 2, 126, "345", 0xF81F, 0x0000);
-
-    /* The three CJK faces, all confirmed earlier. */
-    cjk_draw_string(CJK_FONT_24, FONT_LARGE,  2, 180,
-                    "\xD6\xD0\xB9\xFA\xB5\xE7\xCC\xA8", 0xFFFF, 0x0000);
-    cjk_draw_string(CJK_FONT_16, FONT_MEDIUM, 2, 210,
-                    "\xC6\xB5\xC2\xCA\xD0\xC5\xB5\xC0", 0x07E0, 0x0000);
-    cjk_draw_string(CJK_FONT_12, FONT_MEDIUM, 2, 232,
-                    "\xB2\xCB\xB5\xA5\xC9\xE8\xD6\xC3", 0x001F, 0x0000);
-
-    /* Mixed ASCII + Chinese through one call. */
-    cjk_draw_string(CJK_FONT_16, FONT_MEDIUM, 2, 256,
-                    "RT-950 \xB5\xE7\xCC\xA8 OK", 0xFFE0, 0x0000);
-
-    dbg_println("=== FONTS DRAWN ===");
+    dbg_println("=== BULK DONE ===");
     uint32_t hb = 0;
     while (1) { dbg_puts("hb "); dbg_dec(hb++); dbg_newline(); delay_ms(3000); }
 }
