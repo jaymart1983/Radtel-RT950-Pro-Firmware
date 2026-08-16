@@ -228,7 +228,9 @@ static void draw_hex(uint16_t y, const char *label, uint32_t v, uint16_t col)
  * leaves them visibly out of step. Centring each within the band is what makes
  * a mixed-height row line up, and it comes straight from the font metrics
  * rather than from hand-picked offsets. */
-#define ROW_BAND 28                     /* vertical space allotted per row */
+#define ROW_BAND  28                    /* vertical space allotted per row */
+#define ROW_PITCH 36                    /* band top to band top */
+#define ROW_TOP(n) (8 + (n) * ROW_PITCH)
 
 static void demo_row(uint16_t band_top, const char *label,
                      cjk_font_id_t cjk, const char *text, uint16_t colour)
@@ -261,17 +263,18 @@ void test_blinky(void)
     lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);
 
     /* Bands are spaced by the tallest thing in a row (24 px) plus a gap. */
-    demo_row(  8, "24", CJK_FONT_24,
+    demo_row(ROW_TOP(0), "24", CJK_FONT_24,
              "\xD6\xD0\xB9\xFA\xB5\xE7\xCC\xA8", 0xFFFF);
-    demo_row( 44, "16", CJK_FONT_16,
+    demo_row(ROW_TOP(1), "16", CJK_FONT_16,
              "\xC6\xB5\xC2\xCA\xD0\xC5\xB5\xC0", 0x07E0);
-    demo_row( 80, "12", CJK_FONT_12,
+    demo_row(ROW_TOP(2), "12", CJK_FONT_12,
              "\xB2\xCB\xB5\xA5\xC9\xE8\xD6\xC3", 0x001F);
-    demo_row(116, "AZ", CJK_FONT_COUNT, "ABC 0123", 0xF81F);
+    demo_row(ROW_TOP(3), "AZ", CJK_FONT_COUNT, "ABC 0123", 0xF81F);
 
-    /* Mixed ASCII and Chinese in one call, on its own line. */
-    cjk_draw_string(CJK_FONT_16, FONT_LARGE, 2, 170,
-                    "RT-950 \xB5\xE7\xCC\xA8 OK", 0x07FF, 0x0000);
+    /* Mixed ASCII and Chinese in one call. This sits on the same band grid as
+     * the rows above -- putting it at a hand-picked y left a wider gap here
+     * than between any other pair of lines. */
+    demo_row(ROW_TOP(4), "MX", CJK_FONT_16, "RT-950 \xB5\xE7\xCC\xA8 OK", 0x07FF);
 
     dbg_println("=== RENDER DONE ===");
     uint32_t hb = 0;
