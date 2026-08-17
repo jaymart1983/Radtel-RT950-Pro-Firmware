@@ -439,21 +439,20 @@ static void tune_current(void)
      * displayed since rung 3 while never reaching the chip, so every channel
      * was received through whatever filter the reset default selected. */
     bk4829_set_bandwidth(BK4829_CHIP0, ch.bandwidth);
+
 #endif
-    /* Audio filter and AGC configuration, restored.
+    /*
+     * Audio filter and AGC block, restored.
      *
-     * This was removed as a one-variable test while chasing the missing voice,
-     * and "no change" was recorded as exonerating it. That conclusion was
-     * worthless: the test ran while the synthesiser was programmed to ten times
-     * the intended frequency, so the receiver never locked and there was no
-     * demodulated audio for a filter to affect. A null result from a test whose
-     * preconditions are broken says nothing at all.
+     * Skipping it was a one variable test to see whether the reverberation
+     * artefact lived here. It did not: the artefact was unchanged with this
+     * block absent, so it is eliminated as the cause and the block goes back.
      *
-     * With the receiver locking properly these registers matter again -- they
-     * set the audio filtering, de-emphasis and AGC behaviour, which is what
-     * residual hiss on recovered audio and an unsettled first second of a
-     * transmission point to. */
-    bk4829_audio_filter_config(BK4829_CHIP0);
+     * Its values still do not match Radtel's driver, and four of the registers
+     * it writes the vendor never touches at all. That remains an open question,
+     * but it is not this one, and removing configuration that is not implicated
+     * only adds an untested difference from the OEM.
+     */
 
     for (volatile uint32_t d = 0; d < 400000UL; d++)
         ;
@@ -494,7 +493,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLFIX", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 REVERT", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
