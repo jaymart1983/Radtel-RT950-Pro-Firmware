@@ -896,12 +896,25 @@ uint8_t bk4829_is_squelch_open(uint8_t chip)
 {
     uint16_t st = bk4829_read_reg(chip, 0x0C);
 
-    if (!(st & BK4829_ST_CARRIER))
-        return 0u;
-
-    /* Guard against the bit asserting on noise: require the signal to be at
-     * least clear of the floor, using the lower of the two old thresholds. */
-    return (bk4829_read_rssi(chip) >= BK4829_SQL_CLOSE_LEVEL) ? 1u : 0u;
+    /* The carrier bit alone, with no RSSI condition on top of it.
+     *
+     * An RSSI floor was added here as a guard and it reintroduced the chopped,
+     * reverberant audio it was supposed to help with. The reason was already
+     * written down two commits earlier and I failed to apply it: RSSI on this
+     * receiver swings between roughly 59 and 226 WITHIN a single transmission.
+     * Requiring it to stay above 152 therefore fails repeatedly mid-speech, the
+     * gate closes, and the audio is chopped. Restoring the correct AF gain then
+     * made that far more audible than it had been.
+     *
+     * Adding a noisy condition to a clean one does not make it safer, it just
+     * reintroduces the noise. The status bit was chosen precisely because it
+     * separates carrier from no-carrier without overlap, so it is used on its
+     * own.
+     *
+     * Protection against the bit asserting on noise stays where it belongs, in
+     * the gate: it abandons the hang when RSSI collapses, which acts on a
+     * sustained drop rather than on any single sample. */
+    return (st & BK4829_ST_CARRIER) ? 1u : 0u;
 }
 
 /* ========================================================================
