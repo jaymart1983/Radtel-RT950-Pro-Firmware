@@ -93,6 +93,11 @@
 #define Y_RSSI      104
 #define Y_SQL       126
 #define Y_NOTE      160
+/* How long the audio stays open after squelch drops. Long enough to ride out
+ * the fades seen on this radio, short enough that the hiss tail after a real
+ * transmission is not objectionable. */
+#define SQL_HANG_MS 500u
+
 #define Y_BATT      196
 #define Y_BATT_BAR  (Y_BATT + 26)
 #define BATT_BAR_W  140
@@ -421,7 +426,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 BATT", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLHANG", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -856,10 +861,49 @@ void rung5_display(void)
         i = str_put(buf, i, " pk ");
         u32_str(rssi_peak, num);
         i = str_put(buf, i, num);
-        pad_to(buf, i, 20);
+        /* Register 0x43 is the filter bandwidth on the BK4819, whose AF gain
+         * register matches this chip's exactly. Our init sequence never writes
+         * it, so this shows whatever the reset default is. Read only: shown to
+         * find out what is there before anything writes to it. */
+        i = str_put(buf, i, " bw");
+        u32_str(bk4829_read_reg(RX_CHIP, 0x43), num);
+        i = str_put(buf, i, num);
+        pad_to(buf, i, 24);
         font_draw_string(FONT_MEDIUM, X_MARGIN, Y_RSSI, buf, C_INFO, BG);
         drawn_rssi = rssi;
     }
+
+    /*
+     * Squelch hang, then mute.
+     *
+     * The gate used to be evaluated raw, every display tick: open the speaker
+     * when the bit is set, mute it when it clears. The chip's squelch bit
+     * genuinely flickers on a real signal -- reported from the radio as squelch
+     * dropping and reopening several times while the far end stayed keyed, and
+     * as a tick that did not line up with the displayed state -- so that gate
+     * was driving a hardware mute on and off many times a second in the middle
+     * of speech.
+     *
+     * Chopped audio is what "weird reverberation" sounds like, and it also
+     * accounts for the ticking: PE1 is a hard mute, so every transition is a
+     * step in the signal.
+     *
+     * Every real radio holds the audio open for a short time after squelch
+     * drops, for exactly this reason. Level hysteresis alone cannot fix it
+     * because the dips are in time, not amplitude: the carrier really does fade
+     * for a moment, and the correct response is to wait rather than to slam the
+     * gate.
+     *
+     * Opening stays instant. Only the close is delayed, so no speech is lost at
+     * the start of a transmission.
+     */
+    static uint16_t sql_hang;
+    if (sql)
+        sql_hang = SQL_HANG_MS / TICK_DISPLAY_MS;
+    else if (sql_hang)
+        sql_hang--;
+
+    uint8_t audio_on = (sql || sql_hang) ? 1u : 0u;
 
     /*
      * Mute the speaker while squelch is closed.
@@ -877,7 +921,7 @@ void rung5_display(void)
      * Gating here also helps the open question: with the noise muted, whatever
      * arrives during a transmission is far easier to hear.
      */
-    if (sql)
+    if (audio_on)
         audio_speaker_unmute();
     else
         audio_speaker_mute();
