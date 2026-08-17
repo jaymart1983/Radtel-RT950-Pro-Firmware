@@ -466,7 +466,21 @@ void bk4829_audio_filter_config(uint8_t chip)
  */
 void bk4829_set_bandwidth(uint8_t chip, uint8_t wide)
 {
-    bk4829_write_reg(chip, 0x43, wide ? 0x3028u : 0x4048u);
+    /* Wide is 0x3028 in both Radtel's RT-900 source and this radio's own
+     * firmware, so it is safe.
+     *
+     * Narrow is NOT. The RT-900 uses 0x4048, which is what was adopted here
+     * first, but that value does not occur anywhere in the RT-950's V0.27 or
+     * V0.29 images. Decoding the immediates loaded next to the register 0x43
+     * write site in both images gives 0x4008 instead, alongside 0x3028.
+     *
+     * One bit apart, bit 6. The bandwidth selection itself is bits 5 and 4, so
+     * bit 6 is some other property of the filter that this radio does not set
+     * and the RT-900 does.
+     *
+     * This matters because the channel under test is narrow, so the radio has
+     * been running with that extra bit set since the bandwidth fix went in. */
+    bk4829_write_reg(chip, 0x43, wide ? 0x3028u : 0x4008u);
 }
 
 void bk4829_set_af_beep(uint8_t chip)
