@@ -11,12 +11,48 @@
 #include "at32f403a.h"
 #include "rt950_pinmap.h"
 
+/*
+ * Mirror debug output onto the Bluetooth UART as well as the cable.
+ *
+ * Once firmware could be flashed over Bluetooth the serial cable came off the
+ * radio, and with it went every bit of runtime visibility. Diagnosis fell back
+ * to flashing one change at a time and asking the operator what they heard,
+ * which is slow and throws away most of what the firmware already knows.
+ *
+ * The module is a transparent serial bridge, so anything written to USART1
+ * arrives at the host as a BLE notification. Sending the debug stream there too
+ * restores the console without a cable.
+ *
+ * Transmit only. The updater listens on USART1's receive side for its
+ * handshake, and that is untouched, so flashing over Bluetooth still works
+ * while the console is running.
+ *
+ * Guarded rather than blindly spinning on TXE: if USART1 is not enabled, or
+ * nothing is connected to drain it, a polled write would block the whole
+ * firmware waiting for a transmit buffer that never empties. A bounded spin
+ * means an absent Bluetooth link costs a little time, not a hang.
+ */
+static void dbg_putc_bt(char c)
+{
+    if (!(USART1->CR1 & USART_CR1_UE))
+        return;                                  /* not initialised yet */
+
+    uint32_t guard = 200000u;
+    while (!(USART1->SR & USART_SR_TXE)) {
+        if (--guard == 0u)
+            return;                              /* nothing draining it */
+    }
+    USART1->DR = (uint8_t)c;
+}
+
 /* Polled TX: spin until transmit buffer empty, then write */
 static void dbg_putc(char c)
 {
     while (!(UART4->SR & USART_SR_TXE))
         ;
     UART4->DR = (uint8_t)c;
+
+    dbg_putc_bt(c);
 }
 
 /* Wait for transmission to fully complete */

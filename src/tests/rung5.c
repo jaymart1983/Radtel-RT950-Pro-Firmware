@@ -494,7 +494,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 AFSWEEP", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 CARRIER", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -618,6 +618,22 @@ void rung5_audio_gate(void)
 
     uint16_t rssi = bk4829_read_rssi(RX_CHIP);
     uint8_t  sql  = bk4829_is_squelch_open(RX_CHIP) ? 1u : 0u;
+
+    /* Log the gate's OWN samples at a transition. The display prints a
+     * separate RSSI read 33 ms apart, which does not correspond to the value
+     * that actually caused the change, and reading those two together produced
+     * a confident wrong diagnosis of inverted squelch. */
+    static uint8_t last_sql = 0xFF;
+    if (sql != last_sql) {
+        last_sql = sql;
+        dbg_puts("[GATE] ");
+        dbg_puts(sql ? "open " : "shut ");
+        dbg_puts("rssi=");
+        dbg_dec_u32(rssi);
+        dbg_puts(" st=");
+        dbg_hex32(bk4829_read_reg(RX_CHIP, 0x0C));
+        dbg_newline();
+    }
 
     if (sql)
         sql_hang = SQL_HANG_MS / TICK_AUDIO_MS;

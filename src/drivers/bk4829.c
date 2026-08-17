@@ -862,22 +862,46 @@ void bk4829_set_squelch(uint8_t chip, uint8_t level)
 #define BK4829_SQL_OPEN_LEVEL   165u
 #define BK4829_SQL_CLOSE_LEVEL  152u
 
+/*
+ * Carrier detection from the chip's own status register, not from RSSI.
+ *
+ * This used to be RSSI with hysteresis, opening above 165 and closing below
+ * 152. That is workable in principle but RSSI on this receiver is far noisier
+ * than those thresholds assume: logged over Bluetooth it swings between about
+ * 59 and 226 within a single transmission. A transient at the moment the far
+ * end unkeys can cross the open threshold on its own, which unmutes into the
+ * full noise floor. That is the burst of loud static heard on release.
+ *
+ * The status register separates the two states cleanly. Captured from a working
+ * receiver over the Bluetooth console:
+ *
+ *     no carrier   st = 0x280      bit 1 clear, bit 7 set
+ *     carrier      st = 0x202      bit 1 set,   bit 7 clear
+ *
+ * Bit 1 tracks the carrier in every sample, with none of the overlap RSSI has.
+ *
+ * A previous attempt to use bit 1 was retracted because the measurement behind
+ * it was taken while the synthesiser was programmed to ten times the intended
+ * frequency, so the receiver never locked and the bit meant nothing. This
+ * reading comes from a receiver that demonstrably locks and passes audio, which
+ * is why the same bit is trustworthy now when it was not before.
+ *
+ * RSSI is kept as a secondary condition rather than discarded: the bit alone
+ * has not been observed across weak or marginal signals, so a clearly dead
+ * channel still forces closed regardless of what the bit says.
+ */
+#define BK4829_ST_CARRIER   (1u << 1)
+
 uint8_t bk4829_is_squelch_open(uint8_t chip)
 {
-    static uint8_t open_state[2];
-    uint8_t idx = (chip < 2u) ? chip : 0u;
+    uint16_t st = bk4829_read_reg(chip, 0x0C);
 
-    uint16_t rssi = bk4829_read_rssi(chip);
+    if (!(st & BK4829_ST_CARRIER))
+        return 0u;
 
-    if (open_state[idx]) {
-        if (rssi < BK4829_SQL_CLOSE_LEVEL)
-            open_state[idx] = 0u;
-    } else {
-        if (rssi > BK4829_SQL_OPEN_LEVEL)
-            open_state[idx] = 1u;
-    }
-
-    return open_state[idx];
+    /* Guard against the bit asserting on noise: require the signal to be at
+     * least clear of the floor, using the lower of the two old thresholds. */
+    return (bk4829_read_rssi(chip) >= BK4829_SQL_CLOSE_LEVEL) ? 1u : 0u;
 }
 
 /* ========================================================================
