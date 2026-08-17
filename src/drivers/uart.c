@@ -170,22 +170,35 @@ void uart_bt_init(void)
     USART1->CR2 = 0;   /* see uart_acc_init: framing must not be inherited */
     USART1->CR3 = 0;
 
-    /* 38400, not 115200.
+    /* 115200. The module's rate is selectable and the documented mapping is
+     * wrong: byte 4 of the authentication serial written to ff31 chooses it,
+     * and selector 2 -- not the documented 6 -- is the one that gives 115200.
+     * Selectors 0, 5 and 8 give 9600; 1, 3, 4 and 7 forward nothing at all.
      *
-     * Measured: 14 bytes written over BLE arrived as 45 bytes of 0x00 with
-     * USART1 at 115200. All-zero rather than garbled text means a sustained
-     * low, i.e. a transmitter far slower than the receiver, and the timing
-     * pins it down -- 45 byte-times at 115200 is about 3.9 ms, and 14 bytes at
-     * 38400 takes about 3.6 ms.
+     * The rate was measured, not assumed. USART1 comes off PA10, the pin is
+     * read as a plain input, and edge intervals are timed with the cycle
+     * counter while the host streams 0x55 -- alternating bits, so every bit is
+     * an edge. Selector 2 averages 1053 cycles against 1042 theoretical, 1.1%
+     * out. (rung5.c holds the measurement, behind an explicit serial trigger.)
      *
-     * The module's own baud did not move when its authentication was sent with
-     * the 115200 selector, so the radio matches the module rather than the
-     * other way round. BRR = 60 MHz / 38400 = 1563.
+     * BRR = 60 MHz / 115200 = 520.8, so 521.
      *
-     * The OEM ran this UART at 115200, so either its module is configured
-     * differently or the selector needs a value we have not found. Worth
-     * revisiting: 115200 would make Bluetooth flashing three times faster. */
-    USART1->BRR = 1563;
+     * This takes a 27 KB image from 37 s to 8 s.
+     *
+     * A NOTE ON A WRONG TURN, because it nearly cost this speedup: 115200 was
+     * first measured as four times SLOWER than 9600 and written off. That
+     * comparison changed the chunk size and the host pacing at the same time as
+     * the baud, and the 32-byte chunk was the real culprit -- it exceeds the
+     * 20-byte BLE payload. Held at the same chunk and pacing, 115200 came in at
+     * 35 s against 9600's 37 s, and dropping the pacing then took it to 8 s.
+     * One variable at a time; three moved at once and the blame landed on the
+     * one under study.
+     *
+     * THIS MUST MATCH THE HOST. The radio cannot detect or negotiate the
+     * module's rate, so if a client authenticates with a selector that sets a
+     * different rate, this UART is wrong and nothing decodes. The BLE tools
+     * under tools/ use selector 2 to match. */
+    USART1->BRR = 521;
     USART1->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
 
     NVIC_SetPriority(USART1_IRQn, 1);  /* OEM: preempt=1 */
