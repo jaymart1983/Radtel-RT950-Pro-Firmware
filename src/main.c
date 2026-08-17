@@ -346,20 +346,52 @@ void hw_init(void)
     gpio_set_pin(GPIOE, GPIO_PIN_6);    /* PE6 pull-UP (EXT_PTT, active LOW) */
     dbg_puts("[DBG] OEM-matching GPIO pins configured\n");
 
+    /*
+     * Silence the speaker before anything else can drive it.
+     *
+     * This must happen here, at the earliest point the pins are configurable,
+     * and not in an application task. On every reboot -- including the one at
+     * the end of every firmware flash -- the amplifier would otherwise come up
+     * powered and unmuted while the receiver is still settling, producing a
+     * blast of noise at whatever volume the user last set. At the volumes this
+     * radio currently needs, that is genuinely unpleasant.
+     *
+     * A startup mute was added to the audio gate task first, which was too
+     * late: the boot indicator below and the whole of app_init run before the
+     * scheduler dispatches anything.
+     *
+     * Mute AND unpower: PE1 alone is not enough, because the amplifier is loud
+     * from the moment it has power.
+     */
+    gpio_config_pin(SPK_MUTE_PORT, SPK_MUTE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_set_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);        /* PE1 HIGH = muted */
+    gpio_config_pin(PA_ENABLE_PORT, PA_ENABLE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_clear_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);    /* amplifier unpowered */
+    gpio_config_pin(AMP_EN_PORT, AMP_EN_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_clear_pin(AMP_EN_PORT, AMP_EN_PIN);
+    dbg_puts("[DBG] speaker muted and amplifier down for boot\n");
 
-    /* Boot indicator: 3 backlight blinks + beep tone.
-     * Uses blocking delays since super_loop isn't running yet.
-     * Confirms SysTick, DAC, and LCD backlight GPIO are working. */
+
+    /* Boot indicator: 3 backlight blinks. Blocking delays, since the scheduler
+     * is not running yet. Confirms SysTick and the backlight GPIO.
+     *
+     * The tone that used to accompany the blinks is gone. It played through the
+     * amplifier at whatever volume was set, on every boot and therefore on every
+     * firmware flash, and it was startling at the volumes this radio currently
+     * needs. It also told us nothing the blinks do not: if the DAC needs
+     * proving, that belongs in a test that is asked for rather than one that
+     * fires unbidden every time the radio starts.
+     *
+     * The speaker is muted and the amplifier unpowered above in any case, so a
+     * tone here would not be heard. */
     dbg_puts("[DBG] boot indicator...\n");
     {
         int i;
         for (i = 0; i < 3; i++) {
             lcd_backlight_on();
-            dac_audio_play_tone(10000);  /* 1000 Hz */
             delay_ms(80);
             IWDG_FEED();
             lcd_backlight_off();
-            dac_audio_stop();
             delay_ms(120);
             IWDG_FEED();
         }
