@@ -44,6 +44,7 @@
 #include "app/channel.h"
 #include "app/audio.h"
 #include "app/backlight.h"
+#include "app/power.h"
 #include "app/bluetooth.h"
 #include "drivers/uart.h"
 #include "at32f403a.h"
@@ -92,6 +93,41 @@
 #define Y_RSSI      104
 #define Y_SQL       126
 #define Y_NOTE      160
+#define Y_BATT      196
+#define Y_BATT_BAR  (Y_BATT + 26)
+#define BATT_BAR_W  140
+#define BATT_BAR_H  14
+
+/*
+ * Battery scaling, and what is and is not known about it.
+ *
+ * The ADC channel is settled: channel 1, not 0, established by scanning every
+ * channel on a running radio with a charged pack fitted. Channel 0 read 55 mV,
+ * which is not a battery by any scaling.
+ *
+ * The conversion to volts is NOT calibrated. adc_read_battery() returns the
+ * 12-bit reading shifted down to 8 bits, and the inherited formula multiplies
+ * that by 48.2 mV. Working back from the one real measurement, a charged pack
+ * read 153 counts, that formula gives 7.37 V while the divider ratio implied by
+ * the pin voltage suggests nearer 7.9 V. One of those is wrong and a meter is
+ * needed to say which.
+ *
+ * So the percentage is anchored to measurement rather than to the formula:
+ * FULL is the charged pack reading actually observed, and EMPTY is scaled from
+ * it by the ratio of a 2S lithium pack's empty and full voltages, which holds
+ * through a resistive divider whatever its exact ratio. That gives a percentage
+ * that is right at the top of the range and approximately right below it, which
+ * is what "when do I charge" needs.
+ *
+ * The voltage is shown as well, marked approximate, because it is the number a
+ * meter can be compared against to finish the calibration.
+ *
+ * Deliberately NOT using power_get_battery_level(). Its thresholds top out at
+ * 0xBB, which a charged pack on the corrected channel never reaches, so every
+ * reading would under report.
+ */
+#define BATT_RAW_FULL   153u        /* measured, charged 2S pack */
+#define BATT_RAW_EMPTY  109u        /* same divider at 6.0 V */
 
 /* Which BK4829 the receive path uses. Both chips answer their ID register, but
  * only chip 0 is driven here -- one variable at a time. */
@@ -384,7 +420,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 LED HB", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 BATT", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -456,6 +492,66 @@ void rung5_init(void)
     }
 }
 
+/*
+ * Battery readout: percentage, approximate voltage, and a bar.
+ *
+ * Updated about once a second rather than every frame. The reading jitters by a
+ * count or two, and at 30 fps that renders as a number that will not sit still,
+ * which is harder to read than a slightly stale one.
+ */
+static void battery_draw(void)
+{
+    static uint16_t ticks;
+    static uint8_t  drawn_pct = 0xFF;
+
+    if (ticks && --ticks)
+        return;
+    ticks = 1000u / TICK_DISPLAY_MS;        /* about 1 s */
+
+    uint8_t  raw = power_read_battery_raw();
+    uint16_t mv  = power_get_battery_mv();
+
+    uint8_t pct;
+    if (raw >= BATT_RAW_FULL)
+        pct = 100;
+    else if (raw <= BATT_RAW_EMPTY)
+        pct = 0;
+    else
+        pct = (uint8_t)(((uint32_t)(raw - BATT_RAW_EMPTY) * 100u)
+                        / (BATT_RAW_FULL - BATT_RAW_EMPTY));
+
+    /* Redraw only on change. The bar is a filled rectangle over the parallel
+     * bus and repainting it every second for no reason is wasted bandwidth. */
+    if (pct == drawn_pct)
+        return;
+    drawn_pct = pct;
+
+    char buf[40], num[16];
+    uint8_t i = str_put(buf, 0, "BATT ");
+    u32_str(pct, num);
+    i = str_put(buf, i, num);
+    i = str_put(buf, i, "%  ");
+    u32_str(mv / 1000u, num);
+    i = str_put(buf, i, num);
+    buf[i++] = '.';
+    u32_str((mv % 1000u) / 100u, num);
+    i = str_put(buf, i, num);
+    i = str_put(buf, i, "V approx");
+    pad_to(buf, i, 22);
+    font_draw_string(FONT_MEDIUM, X_MARGIN, Y_BATT, buf, C_INFO, BG);
+
+    /* Colour by how urgent charging is, not by taste: green while there is
+     * plenty, amber when it is worth thinking about, red when it is not. */
+    uint16_t col = (pct > 50) ? C_OPEN : ((pct > 20) ? 0xFFE0 : C_SHUT);
+
+    uint16_t fill = (uint16_t)(((uint32_t)BATT_BAR_W * pct) / 100u);
+    if (fill)
+        lcd_fill_rect(X_MARGIN, Y_BATT_BAR, fill, BATT_BAR_H, col);
+    if (fill < BATT_BAR_W)
+        lcd_fill_rect(X_MARGIN + fill, Y_BATT_BAR,
+                      (uint16_t)(BATT_BAR_W - fill), BATT_BAR_H, 0x2104);
+}
+
 void rung5_display(void)
 {
     event_t ev;
@@ -500,6 +596,7 @@ void rung5_display(void)
     }
 
     backlight_tick(TICK_DISPLAY_MS);
+    battery_draw();
 
     if (cur_ch != drawn_ch) {
         tune_current();
