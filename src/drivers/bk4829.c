@@ -440,6 +440,35 @@ void bk4829_audio_filter_config(uint8_t chip)
  *    Routes demodulated RF → BK4829 speaker driver
  * ======================================================================== */
 
+/*
+ * bk4829_set_bandwidth - select the wide or narrow IF filter.
+ *
+ * Register 0x43, and the values come from Radtel's own source for the RT-900
+ * (DevBK4819.c, Rfic_BandInitial), not from inference:
+ *
+ *     if (wideNarrow == BAND_WIDE || weather)  WriteWord(0x43, 0x3028);
+ *     else                                     WriteWord(0x43, 0x4048);
+ *
+ * The RT-890 community firmware carries the same two values labelled "stock",
+ * so two independent sources agree.
+ *
+ * This was missing entirely. Nothing in the initialisation sequence writes
+ * 0x43, so the filter sat at its reset default while the channel's wide and
+ * narrow flag was read from flash, shown on screen, and then ignored. A wide
+ * signal through a narrow filter has its deviation clipped, which costs audio
+ * level and adds distortion at the same time -- quiet and garbled together,
+ * which is what the radio was doing.
+ *
+ * Written as whole-register writes rather than as a read-modify-write of the
+ * bandwidth bits, because that is what the vendor does. The other bits in these
+ * two constants differ from each other, so they are evidently part of the same
+ * filter configuration rather than unrelated state worth preserving.
+ */
+void bk4829_set_bandwidth(uint8_t chip, uint8_t wide)
+{
+    bk4829_write_reg(chip, 0x43, wide ? 0x3028u : 0x4048u);
+}
+
 void bk4829_set_af_beep(uint8_t chip)
 {
     bk4829_write_reg(chip, 0x47, 0xEB4F);

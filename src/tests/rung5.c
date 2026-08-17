@@ -98,6 +98,10 @@
  * transmission is not objectionable. */
 #define SQL_HANG_MS 500u
 
+/* Below this RSSI the carrier is treated as gone rather than fading, and the
+ * hang is abandoned. Matches the driver's own squelch close level. */
+#define SQL_TAIL_RSSI 152u
+
 #define Y_BATT      196
 #define Y_BATT_BAR  (Y_BATT + 26)
 #define BATT_BAR_W  140
@@ -372,6 +376,11 @@ static void tune_current(void)
 #if STATIC_TEST == 0 || STATIC_TEST == 3
     /* Only chip 0 is tuned; chip 1 stays down and off the audio bus. */
     bk4829_set_frequency(BK4829_CHIP0, tuned_hz);
+
+    /* Apply the channel's wide/narrow flag. It has been read from flash and
+     * displayed since rung 3 while never reaching the chip, so every channel
+     * was received through whatever filter the reset default selected. */
+    bk4829_set_bandwidth(BK4829_CHIP0, ch.bandwidth);
 #endif
     /* Audio filter and AGC configuration, restored.
      *
@@ -426,7 +435,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLHANG", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 BW", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -898,10 +907,23 @@ void rung5_display(void)
      * the start of a transmission.
      */
     static uint16_t sql_hang;
-    if (sql)
+    if (sql) {
         sql_hang = SQL_HANG_MS / TICK_DISPLAY_MS;
-    else if (sql_hang)
+    } else if (rssi < SQL_TAIL_RSSI) {
+        /* The carrier is genuinely gone, so drop the audio now.
+         *
+         * Holding on regardless is what produced the burst of static when the
+         * far end unkeyed: the hang kept the speaker open into the noise that
+         * rushes in once the carrier stops, at full volume.
+         *
+         * The hang is there to ride out momentary fades, and during a fade the
+         * signal is still present, so RSSI stays up. That separates the two
+         * cases cleanly: hold while the signal is merely dipping, close at once
+         * when it has actually ended. */
+        sql_hang = 0;
+    } else if (sql_hang) {
         sql_hang--;
+    }
 
     uint8_t audio_on = (sql || sql_hang) ? 1u : 0u;
 

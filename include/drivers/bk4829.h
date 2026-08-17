@@ -118,6 +118,9 @@ void bk4829_enable_rx(uint8_t chip);
 void bk4829_enable_tx(uint8_t chip);
 void bk4829_standby(uint8_t chip);
 void bk4829_audio_filter_config(uint8_t chip);
+/* Select the IF filter: wide (1) or narrow (0). Vendor values, register 0x43. */
+void bk4829_set_bandwidth(uint8_t chip, uint8_t wide);
+
 void bk4829_set_af_beep(uint8_t chip);
 void bk4829_set_af_rx(uint8_t chip);
 
