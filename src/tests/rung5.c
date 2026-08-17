@@ -96,7 +96,7 @@
 /* How long the audio stays open after squelch drops. Long enough to ride out
  * the fades seen on this radio, short enough that the hiss tail after a real
  * transmission is not objectionable. */
-#define SQL_HANG_MS 500u
+#define SQL_HANG_MS 250u        /* was 500: audible now the level is correct */
 
 /* Below this RSSI the carrier is treated as gone rather than fading, and the
  * hang is abandoned. Matches the driver's own squelch close level. */
@@ -493,7 +493,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 AF6142", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 TAILS", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -585,6 +585,21 @@ void rung5_audio_gate(void)
 {
     static uint16_t sql_hang;
 
+    /*
+     * Never unmute until squelch has been observed CLOSED at least once.
+     *
+     * The startup mute is a timer, and a timer cannot tell whether the receiver
+     * has settled. If the carrier bit happens to read set while the chip is
+     * still coming up, the first thing the gate does when the timer expires is
+     * unmute into the noise floor, which is the loud burst at power on.
+     *
+     * Waiting for a closed reading is a statement about the receiver rather than
+     * about elapsed time: the chip has to have reached a state where it can tell
+     * there is no signal before its opinion that there IS one is worth acting
+     * on.
+     */
+    static uint8_t seen_closed;
+
     /* Hold the speaker shut for the first moment after startup.
      *
      * Powering up produced a loud burst of noise for a few seconds, which is
@@ -632,6 +647,14 @@ void rung5_audio_gate(void)
         dbg_puts(" st=");
         dbg_hex32(bk4829_read_reg(RX_CHIP, 0x0C));
         dbg_newline();
+    }
+
+    if (!sql)
+        seen_closed = 1;
+
+    if (!seen_closed) {
+        audio_speaker_mute();
+        return;
     }
 
     if (sql)
