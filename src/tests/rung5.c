@@ -42,6 +42,7 @@
 #include "app/font.h"
 #include "app/channel.h"
 #include "app/audio.h"
+#include "app/bluetooth.h"
 #include "drivers/gpio.h"
 #include "rt950_pinmap.h"
 #include "debug_uart.h"
@@ -394,6 +395,54 @@ void rung5_init(void)
 
     tune_current();
     drawn_ch = cur_ch;
+
+    /*
+     * Interrogate the BLE module over its AT interface.
+     *
+     * Flashing over Bluetooth is blocked on the host side -- macOS kills any
+     * process touching CoreBluetooth without Bluetooth permission -- but the
+     * module hangs off USART1 and answers AT commands from here, no Mac
+     * involvement required. Asking it who it is settles several things that
+     * would otherwise be guesses when scanning finally works: whether the
+     * module is alive at all, what name it advertises, and what address to
+     * connect to.
+     *
+     * Failures are printed rather than skipped. "No response to AT" is itself
+     * a result -- it would mean the module is absent or at a different baud,
+     * and that is worth knowing before blaming the host.
+     */
+    bt_init();
+
+    {
+        static const char *const queries[] = {
+            "AT",           /* alive?                        */
+            "AT+NAME?",     /* advertised name -- for scanning */
+            "AT+LADDR?",    /* local address -- to connect to  */
+            "AT+ADDR?",     /* some modules spell it this way  */
+            "AT+VERSION?",  /* module type                     */
+            "AT+BAUD?",     /* bridge baud, should be 115200   */
+        };
+
+        for (uint8_t i = 0; i < sizeof(queries) / sizeof(queries[0]); i++) {
+            char resp[64];
+            bt_at_result_t rc = bt_at_command(queries[i], resp, sizeof(resp));
+
+            dbg_puts("[BT] ");
+            dbg_puts(queries[i]);
+            dbg_puts(" -> ");
+            if (rc == BT_AT_OK || resp[0]) {
+                for (uint8_t k = 0; k < sizeof(resp) && resp[k]; k++) {
+                    char c[2];
+                    c[0] = (resp[k] >= 32 && resp[k] < 127) ? resp[k] : '.';
+                    c[1] = 0;
+                    dbg_puts(c);
+                }
+            } else {
+                dbg_puts("(no response)");
+            }
+            dbg_newline();
+        }
+    }
 }
 
 void rung5_display(void)

@@ -15,9 +15,9 @@ handshake arriving over Bluetooth transfers over Bluetooth.
 
 WHAT IS DIFFERENT FROM THE WIRE
 
-  Throughput.  BLE with a 512-byte MTU moves far less per second than 115200
-  baud does, and each 1 KB block has to be split across several writes. Expect
-  a flash to take minutes rather than seconds.
+  Throughput.  The limit is not BLE but the module's UART bridge at 115200
+  baud, about 11.5 KB/s. A 21 KB image is roughly two seconds of data plus one
+  round trip per 1 KB block, so expect seconds, not minutes.
 
   Framing.  A serial port delivers a byte stream; BLE delivers discrete
   notifications. Replies are therefore accumulated until a complete packet is
