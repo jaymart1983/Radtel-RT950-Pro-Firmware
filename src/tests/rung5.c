@@ -39,9 +39,11 @@
 #include "drivers/lcd.h"
 #include "drivers/bk4829.h"
 #include "kernel/event.h"
+#include "kernel/scheduler.h"
 #include "app/font.h"
 #include "app/channel.h"
 #include "app/audio.h"
+#include "app/backlight.h"
 #include "app/bluetooth.h"
 #include "drivers/uart.h"
 #include "at32f403a.h"
@@ -373,9 +375,16 @@ void rung5_init(void)
 
     channel_init();
 
+    /* Illumination on, blanking after the inactivity timeout. lcd_init() has
+     * already configured PC6/PB3, so this only takes over their timing. */
+    backlight_init(BACKLIGHT_TIMEOUT_DEFAULT);
+
     lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, BG);
 #if STATIC_TEST == 0
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 RX", C_TITLE, BG);
+    /* Titled for the Bluetooth flash so the screen itself proves which path
+     * delivered the image. A transfer that reports success only shows the
+     * bytes moved; this shows they were also written and booted. */
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 LED HB", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -451,6 +460,33 @@ void rung5_display(void)
 {
     event_t ev;
     while (event_poll(&ev)) {
+        /* Any user input relights the panel and restarts the timer.
+         *
+         * Deliberately driven off the event type rather than only the cases
+         * handled below: a key this rung ignores is still someone touching the
+         * radio, and a backlight that stays dark while keys are being pressed
+         * reads as a broken radio rather than a power-saving one.
+         *
+         * Receive activity is NOT a wake source. Lighting up on every signal
+         * would leave the panel lit continuously on a busy channel, which is
+         * the state this exists to avoid. */
+        switch (ev.type) {
+        case EVT_KEY_PRESS:
+        case EVT_KEY_RELEASE:
+        case EVT_KEY_LONG_PRESS:
+        case EVT_ENCODER_CW:
+        case EVT_ENCODER_CCW:
+        case EVT_PTT_PRESS:
+        case EVT_PTT_RELEASE:
+        case EVT_SIDEKEY_PRESS:
+        case EVT_SIDEKEY_RELEASE:
+        case EVT_POWER_BUTTON:
+            backlight_poke();
+            break;
+        default:
+            break;
+        }
+
         switch (ev.type) {
         case EVT_ENCODER_CW:
             if (cur_ch < CHANNEL_COUNT) cur_ch++;
@@ -462,6 +498,8 @@ void rung5_display(void)
             break;
         }
     }
+
+    backlight_tick(TICK_DISPLAY_MS);
 
     if (cur_ch != drawn_ch) {
         tune_current();
@@ -503,31 +541,152 @@ void rung5_display(void)
              * settle it: at 3x too fast each real byte smears into about three,
              * and the bit pattern shows the ratio directly. Guessing rates one
              * rebuild at a time would be slower and less certain. */
-            /* Cycle USART1 through the standard baud rates.
+            /*
+             * The bit-period measurement that used to live here has been
+             * removed now that it has answered its question: the module's UART
+             * is 9600 baud (12477 cycles at 120 MHz = 104 us per bit).
              *
-             * The module's rate cannot be set from the host -- every write to
-             * ff31 is consumed by the authentication exchange, which needs a
-             * model-specific step we do not have -- so find its rate by
-             * listening at each candidate instead. The correct one will show
-             * "PROGRAMBT9000U" in the dump below; the wrong ones show smeared
-             * bytes or zeros.
+             * It had to go, because leaving it in broke the link it was built
+             * to diagnose. Measuring means taking USART1 off the pin to read
+             * PA10 as a plain input, and it ran every two display ticks for
+             * 300 ms at a time -- so the Bluetooth UART was dead roughly 80% of
+             * the time. A flash could only start if its handshake happened to
+             * land in a gap between measurements, which is precisely the
+             * "first attempt fails, retry works" behaviour seen over BLE. The
+             * transfer itself was unaffected only because updater_run() takes
+             * over the UART and never returns here.
              *
-             * BRR = 60 MHz / baud. */
-            {
-                static const uint32_t bauds[] = { 9600, 19200, 38400, 57600, 115200 };
-                static uint8_t bi;
-                static uint8_t dwell;
+             * If the rate ever needs re-measuring, do it once behind an
+             * explicit trigger, not continuously in the display loop.
+             *
+             * That trigger is below: send 'm' down the serial port and the
+             * radio takes one 300 ms sample. Serial is the right side to
+             * trigger from precisely because the thing being measured is the
+             * Bluetooth side -- the measurement cannot disturb the traffic
+             * that is prompting it, and it only happens when asked.
+             */
+            if (uart_cps_rx_available()) {
+                int16_t cmd = uart_cps_rx_read();
+                if (cmd == 'm') {
+                    volatile uint32_t *demcr    = (volatile uint32_t *)0xE000EDFCUL;
+                    volatile uint32_t *dwt_ctrl = (volatile uint32_t *)0xE0001000UL;
+                    volatile uint32_t *cyccnt   = (volatile uint32_t *)0xE0001004UL;
 
-                if (++dwell >= 4) {          /* ~4 s per rate */
-                    dwell = 0;
-                    bi = (uint8_t)((bi + 1) % 5);
-                    USART1->CR1 = 0;
-                    USART1->BRR = (uint16_t)(60000000UL / bauds[bi]);
+                    *demcr    |= (1UL << 24);      /* TRCENA    */
+                    *dwt_ctrl |= (1UL << 0);       /* CYCCNTENA */
+
+                    USART1->CR1 = 0;               /* release the pin */
+                    gpio_config_pin(BT_RX_PORT, BT_RX_PIN,
+                                    GPIO_MODE_INPUT, GPIO_CNF_FLOATING);
+
+                    /* Histogram the intervals rather than keeping the smallest.
+                     *
+                     * Taking the minimum is what a bit-period measurement
+                     * wants in principle, but it is only as good as the
+                     * cleanest edge on the line, and a single glitch defines
+                     * the answer. In practice it returned 12164, 497925, 17120
+                     * and 23037 baud on four consecutive samples of the same
+                     * steady 0x55 stream -- the 497925 came from one 241-cycle
+                     * interval, roughly 2 us, which is no bit period at any
+                     * rate this module supports.
+                     *
+                     * A distribution cannot be captured by one outlier. With
+                     * 0x55 every bit is an edge, so the real bit period is
+                     * whichever bucket holds the bulk of the intervals, and
+                     * glitches show up as a handful in the fast buckets where
+                     * they can be seen and disregarded rather than silently
+                     * becoming the result.
+                     *
+                     * Buckets are powers of two in CPU cycles, which separates
+                     * every rate of interest at 120 MHz:
+                     *   115200 -> 1042 cyc    57600 -> 2083 cyc
+                     *    38400 -> 3125 cyc    19200 -> 6250 cyc
+                     *     9600 -> 12500 cyc
+                     */
+                    uint32_t bucket[10] = {0};
+                    /* Sum per bucket too, so the peak can be averaged into an
+                     * exact bit period. The bucket index alone spans a wide
+                     * range -- [1024,2048) cycles covers both 115200 and
+                     * 76800 -- and picking between them by eye is guessing. */
+                    uint32_t bsum[10] = {0};
+                    uint32_t shortest = 0xFFFFFFFFUL;
+                    uint32_t edges = 0;
+                    uint8_t  prev = gpio_read_pin(BT_RX_PORT, BT_RX_PIN);
+                    uint32_t last = *cyccnt;
+                    uint32_t start = last;
+
+                    /* 300 ms: long enough that a BLE write lands inside it. */
+                    while ((*cyccnt - start) < 36000000UL) {
+                        uint8_t now = gpio_read_pin(BT_RX_PORT, BT_RX_PIN);
+                        if (now != prev) {
+                            uint32_t t = *cyccnt;
+                            uint32_t d = t - last;
+                            if (d > 40UL && d < shortest)
+                                shortest = d;      /* ignore sampling jitter */
+
+                            uint8_t b = 0;
+                            uint32_t lim = 256UL;
+                            while (b < 9 && d >= lim) { lim <<= 1; b++; }
+                            bucket[b]++;
+                            bsum[b] += d;
+
+                            last = t;
+                            prev = now;
+                            edges++;
+                        }
+                    }
+
+                    /* Restore the UART before reporting, so the window where
+                     * Bluetooth is deaf is the sample itself and nothing more. */
+                    gpio_config_pin(BT_RX_PORT, BT_RX_PIN,
+                                    GPIO_MODE_INPUT, GPIO_CNF_FLOATING);
                     USART1->CR1 = USART_CR1_TE | USART_CR1_RE |
                                   USART_CR1_RXNEIE | USART_CR1_UE;
-                    uart_bt_rx_flush();
-                    dbg_puts("[RUNG5] listening at ");
-                    dbg_dec_u32(bauds[bi]);
+
+                    dbg_puts("[RUNG5] measure: edges=");
+                    dbg_dec_u32(edges);
+                    if (edges > 8 && shortest != 0xFFFFFFFFUL) {
+                        dbg_puts(" shortest=");
+                        dbg_dec_u32(shortest);
+
+                        /* The dominant bucket is the bit period; report the
+                         * baud implied by its midpoint. */
+                        uint8_t top = 0;
+                        for (uint8_t b = 1; b < 10; b++)
+                            if (bucket[b] > bucket[top]) top = b;
+                        /* Bucket b holds [256<<(b-1), 256<<b); bucket 0 holds
+                         * [0,256). An earlier version printed 256<<b as the
+                         * LOWER bound, which reported a real 9600 link as 4882
+                         * baud -- the measurement was right and the label was
+                         * wrong, which is the more dangerous of the two. */
+                        uint32_t lo = top ? (256UL << (top - 1)) : 0UL;
+                        uint32_t hi = (256UL << top) - 1UL;
+                        uint32_t avg = bucket[top] ? bsum[top] / bucket[top] : 1UL;
+
+                        dbg_puts(" peak=");
+                        dbg_dec_u32(lo);
+                        dbg_puts("-");
+                        dbg_dec_u32(hi);
+                        dbg_puts(" cyc avg=");
+                        dbg_dec_u32(avg);
+                        dbg_puts(" -> baud ");
+                        dbg_dec_u32(120000000UL / avg);
+
+                        /* Print the whole distribution too. The peak alone is
+                         * a conclusion; the histogram is the evidence for it,
+                         * and shows at a glance whether the traffic was clean
+                         * or the sample was mostly idle. */
+                        dbg_puts("  hist:");
+                        for (uint8_t b = 0; b < 10; b++) {
+                            dbg_puts(" ");
+                            dbg_dec_u32(bucket[b]);
+                        }
+                    } else {
+                        /* Report the miss rather than printing nothing. A
+                         * silent no-op is indistinguishable from a hung radio,
+                         * and that ambiguity has cost time before. */
+                        dbg_puts(" (no traffic during the sample window)");
+                    }
                     dbg_newline();
                 }
             }
