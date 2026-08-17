@@ -1144,6 +1144,7 @@ static void app_init(void)
     sched_register("rung4",   rung4_display,     TICK_DISPLAY_MS);
 #else
     sched_register("rung5",   rung5_display,     TICK_DISPLAY_MS);
+    sched_register("rung5sql", rung5_audio_gate, TICK_AUDIO_MS);
 #endif
 
 #else

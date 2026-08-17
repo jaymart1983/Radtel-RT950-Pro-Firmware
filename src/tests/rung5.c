@@ -230,8 +230,24 @@ static void rx_audio_path(void)
      * Enabling PE13 is what moved RSSI from the 0x37-0x3B floor to 0x73-0x7B.
      */
 
-    /* 1: amplifier enable off -- OEM state for RX. */
-    gpio_clear_pin(AMP_EN_PORT, AMP_EN_PIN);        /* PB8 LOW */
+    /* 1: amplifier enable ON.
+     *
+     * This was LOW, on a reading of the OEM that has it raised only for beeps,
+     * with PE4 assumed to be doing the real work. That reading is now doubted.
+     *
+     * With the filter bandwidth fixed the audio is clear but very quiet: the
+     * volume control has to be near maximum to hear speech. That is a large
+     * deficit, more than can be explained by a gain register that is already at
+     * its maximum, and it is the shape of a missing amplifier stage rather than
+     * a low setting.
+     *
+     * The vendor's own RT-900 enables its speaker with a single GPIO driven
+     * high, which is at least the same idea even though the pin differs.
+     *
+     * This was tried once before and reverted, but that test ran while the
+     * receiver had unrelated faults, so its result carried no information. One
+     * variable this flash: nothing else changed. */
+    gpio_set_pin(AMP_EN_PORT, AMP_EN_PIN);          /* PB8 HIGH */
 
     /* 2: audio switch to the radio path rather than the DAC. */
     gpio_set_pin(BEEP_SW_PORT, BEEP_SW_PIN);        /* PC12 HIGH */
@@ -435,7 +451,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 BW", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 AF48", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -505,6 +521,42 @@ void rung5_init(void)
             dbg_newline();
         }
     }
+}
+
+/*
+ * rung5_audio_gate - squelch gating, run far more often than the display.
+ *
+ * This used to live in the 33 ms display task, which is too slow for the job.
+ * When the far end unkeys, the noise floor rushes back within a millisecond or
+ * two, and up to 33 ms of unmuted full-volume hiss got through before the mute
+ * landed. That is the burst of static heard on release, and it is at its worst
+ * exactly when the volume is turned up, which is where this radio has to be run
+ * at the moment.
+ *
+ * Running at the audio task rate cuts that window by about six times.
+ *
+ * The hang logic is unchanged: hold the audio open briefly so a momentary fade
+ * does not chop speech, but abandon the hang the instant RSSI shows the carrier
+ * has genuinely ended rather than dipped.
+ */
+void rung5_audio_gate(void)
+{
+    static uint16_t sql_hang;
+
+    uint16_t rssi = bk4829_read_rssi(RX_CHIP);
+    uint8_t  sql  = bk4829_is_squelch_open(RX_CHIP) ? 1u : 0u;
+
+    if (sql)
+        sql_hang = SQL_HANG_MS / TICK_AUDIO_MS;
+    else if (rssi < SQL_TAIL_RSSI)
+        sql_hang = 0;                  /* carrier gone, not fading: close now */
+    else if (sql_hang)
+        sql_hang--;
+
+    if (sql || sql_hang)
+        audio_speaker_unmute();
+    else
+        audio_speaker_mute();
 }
 
 /*
@@ -906,26 +958,6 @@ void rung5_display(void)
      * Opening stays instant. Only the close is delayed, so no speech is lost at
      * the start of a transmission.
      */
-    static uint16_t sql_hang;
-    if (sql) {
-        sql_hang = SQL_HANG_MS / TICK_DISPLAY_MS;
-    } else if (rssi < SQL_TAIL_RSSI) {
-        /* The carrier is genuinely gone, so drop the audio now.
-         *
-         * Holding on regardless is what produced the burst of static when the
-         * far end unkeyed: the hang kept the speaker open into the noise that
-         * rushes in once the carrier stops, at full volume.
-         *
-         * The hang is there to ride out momentary fades, and during a fade the
-         * signal is still present, so RSSI stays up. That separates the two
-         * cases cleanly: hold while the signal is merely dipping, close at once
-         * when it has actually ended. */
-        sql_hang = 0;
-    } else if (sql_hang) {
-        sql_hang--;
-    }
-
-    uint8_t audio_on = (sql || sql_hang) ? 1u : 0u;
 
     /*
      * Mute the speaker while squelch is closed.
@@ -943,11 +975,6 @@ void rung5_display(void)
      * Gating here also helps the open question: with the noise muted, whatever
      * arrives during a transmission is far easier to hear.
      */
-    if (audio_on)
-        audio_speaker_unmute();
-    else
-        audio_speaker_mute();
-
     if (sql != drawn_sql) {
         char buf[32];
         pad_to(buf, str_put(buf, 0, sql ? "SQL OPEN" : "SQL closed"), 20);

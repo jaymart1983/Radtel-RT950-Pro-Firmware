@@ -14,4 +14,8 @@ void rung5_init(void);
 /* Scheduler task: encoder retunes, RSSI/squelch repaint on change. */
 void rung5_display(void);
 
+/* Squelch gating. Register at TICK_AUDIO_MS: the display rate is too slow to
+ * mute before the noise burst on unkey is audible. */
+void rung5_audio_gate(void);
+
 #endif /* TESTS_RUNG5_H */

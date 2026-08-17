@@ -477,8 +477,31 @@ void bk4829_set_af_beep(uint8_t chip)
 
 void bk4829_set_af_rx(uint8_t chip)
 {
+    /* 0x47 is left as the RT-950's own OEM value. 0x6042 | 0xDB27 = 0xFB67,
+     * taken from this radio's firmware rather than a sibling's, so it is the
+     * better authority for this chip. */
     bk4829_write_reg(chip, 0x47, 0xFB67);
-    bk4829_write_reg(chip, 0x48, 0xB3FF);
+
+    /* 0x48 now follows the shape Radtel use in their receive path rather than
+     * the initialisation default.
+     *
+     * Their RT-900 writes 0x8000 | volume<<4 | DAC_GAIN for FM receive, while
+     * using a 0xB000 base in the initialisation sequence and 0xB800 for beeps.
+     * So the vendor deliberately clears bits 13 and 12 when configuring receive
+     * audio, and we were leaving them set because we never moved off the
+     * initialisation value.
+     *
+     * The gain fields are already at maximum here, 63 and 15, which is why
+     * simply turning the volume up was not available as a fix: the audio is
+     * clear but needs the control near maximum to be heard, and a register at
+     * its limit cannot explain a deficit that size. Those two top bits are the
+     * only substantive difference from what the vendor programs.
+     *
+     * This is an experiment, and an informed one rather than a guess at bit
+     * meanings: it is the value the vendor's own receive path produces with the
+     * volume calibration at full scale. If it does not help, the next step is
+     * finding where the OEM reads its AF calibration, not further guessing. */
+    bk4829_write_reg(chip, 0x48, 0x8000u | (63u << 4) | 15u);   /* 0x83FF */
 }
 
 /* ========================================================================
