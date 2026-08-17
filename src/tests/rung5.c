@@ -149,6 +149,10 @@ static uint32_t tuned_hz;
 static uint8_t  drawn_sql;
 static uint16_t drawn_rssi;
 
+/* Ticks of forced silence after startup, counted down by rung5_audio_gate(). */
+static uint16_t audio_startup_hold;
+#define AUDIO_STARTUP_MUTE_MS 1500u
+
 /* ---- formatting ---- */
 
 static void u32_str(uint32_t v, char *out)
@@ -249,7 +253,19 @@ static void rx_audio_path(void)
      * variable this flash: nothing else changed. */
     gpio_set_pin(AMP_EN_PORT, AMP_EN_PIN);          /* PB8 HIGH */
 
-    /* 2: audio switch to the radio path rather than the DAC. */
+    /* 2: audio switch.
+     *
+     * Driven HIGH, and the polarity is NOT settled. This code calls HIGH the
+     * radio path; the CHANGELOG records from binary analysis that the OEM sets
+     * HIGH for the beep. Driving it LOW was tried as a one variable test on the
+     * theory that receive audio was coming through the wrong branch, and it made
+     * no audible difference at all -- neither louder nor silent.
+     *
+     * That result is worth keeping: whatever this switch does, it is not where
+     * the missing audio level is going, and a test that changes nothing in
+     * either direction says the branch is not in circuit the way either comment
+     * assumes. Left HIGH because that is the state the rest of the receive path
+     * was validated against. */
     gpio_set_pin(BEEP_SW_PORT, BEEP_SW_PIN);        /* PC12 HIGH */
 
     /* 3+4: AF registers and receiver, on BOTH chips.
@@ -325,7 +341,8 @@ static void rx_audio_path(void)
     audio_speaker_mute();
 #else
     gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);    /* PE4 */
-    audio_speaker_unmute();                         /* PE1 LOW */
+    /* Deliberately does NOT unmute. rung5_audio_gate() is the only thing that
+     * touches the mute, so that there is exactly one owner of the speaker. */
 #endif
 
 #if STATIC_TEST == 3
@@ -419,7 +436,6 @@ static void tune_current(void)
     /* Re-assert the routing: enable_rx touches the chip's AF registers, and the
      * relays must not be left wherever a previous state put them. */
     rx_audio_path();
-    audio_speaker_unmute();
 
     dbg_puts("[RUNG5] tuned ch=");
     dbg_dec_u32(cur_ch);
@@ -442,6 +458,8 @@ void rung5_init(void)
 
     channel_init();
 
+    audio_startup_hold = AUDIO_STARTUP_MUTE_MS / TICK_AUDIO_MS;
+
     /* Illumination on, blanking after the inactivity timeout. lcd_init() has
      * already configured PC6/PB3, so this only takes over their timing. */
     backlight_init(BACKLIGHT_TIMEOUT_DEFAULT);
@@ -451,7 +469,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 AF48", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 QUIET", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -542,6 +560,23 @@ void rung5_init(void)
 void rung5_audio_gate(void)
 {
     static uint16_t sql_hang;
+
+    /* Hold the speaker shut for the first moment after startup.
+     *
+     * Powering up produced a loud burst of noise for a few seconds, which is
+     * unpleasant at any volume and genuinely bad on a radio that currently has
+     * to be run near maximum. The receiver, its AGC and the squelch all need a
+     * moment to settle, and until they have, whatever the squelch bit says is
+     * not trustworthy.
+     *
+     * This is also why the mute now has exactly one owner. rx_audio_path() and
+     * the retune path both used to unmute unconditionally, so the speaker was
+     * opened during bring-up before squelch had any say in it. */
+    if (audio_startup_hold) {
+        audio_startup_hold--;
+        audio_speaker_mute();
+        return;
+    }
 
     uint16_t rssi = bk4829_read_rssi(RX_CHIP);
     uint8_t  sql  = bk4829_is_squelch_open(RX_CHIP) ? 1u : 0u;
