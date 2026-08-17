@@ -493,7 +493,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 REVERT", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 AF6142", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -640,6 +640,20 @@ void rung5_audio_gate(void)
         sql_hang = 0;                  /* carrier gone, not fading: close now */
     else if (sql_hang)
         sql_hang--;
+
+    /* Light the panel while a signal is present.
+     *
+     * Poked continuously rather than only on the opening edge, so the screen
+     * stays lit for the whole of a transmission rather than blanking part way
+     * through a long one. The inactivity timeout then runs from the end of the
+     * traffic, so it sleeps ten seconds after the channel goes quiet.
+     *
+     * This is a deliberate reversal: receive was previously excluded as a wake
+     * source to stop a busy channel pinning the backlight on. Asked for
+     * explicitly, and on a radio that is being watched rather than carried it is
+     * the more useful behaviour. */
+    if (sql)
+        backlight_poke();
 
     if (sql || sql_hang)
         audio_speaker_unmute();

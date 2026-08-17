@@ -284,7 +284,7 @@ void bk4829_init(uint8_t chip)
      *
      * Mode 0 LUT: REG_47 = 0x6042 | 0xDB27 = 0xFB67
      * REG_48: OEM uses calibration-based value; init table already set 0xB3FF */
-    bk4829_write_reg(chip, 0x47, 0xFB67);
+    bk4829_write_reg(chip, 0x47, 0x6142);
 }
 
 /* ========================================================================
@@ -491,10 +491,43 @@ void bk4829_set_af_beep(uint8_t chip)
 
 void bk4829_set_af_rx(uint8_t chip)
 {
+    /*
+     * Both values here are now ones that actually occur in the OEM firmware.
+     * Neither of the previous ones did.
+     *
+     * 0x47 was 0xFB67, and the comment beside it recorded exactly how it was
+     * built: "0x6042 | 0xDB27 = 0xFB67". Decoding the Thumb-2 immediates in
+     * V0.27 and V0.29 finds 0x6042 in both and 0xFB67 in neither, so the base
+     * is real and the composite is not. That OR sets around nine extra bits in
+     * the AF source register. Radtel's own driver builds this register as
+     * 0x6040 | afState, a base plus a small per-state value, which is the same
+     * shape as 0x6042 and nothing like 0xFB67.
+     *
+     * Extra bits set in the register that selects the audio source plausibly
+     * mix in paths that should not be there, which is what the reverberant
+     * artefact on received audio sounds like. That artefact has survived changes
+     * to the squelch gate, the AF gain, both filter bandwidth values, the audio
+     * filter block and taking the second chip off the bus, so it is something
+     * constant and unquestioned. This value was both.
+     *
+     * 0x6042 alone was not enough: it killed the reverb and the audio with it.
+     * The bits stripped from 0xFB67 included the ones that enable the output as
+     * well as the ones causing the artefact. Decoding the immediates loaded
+     * beside the register 0x47 write site in both images gives 0x6142, which
+     * decomposes exactly as Radtel's formula predicts: 0x6040 | 0x0102. Bit 8 is
+     * the difference from 0x6042 and is evidently the output enable.
+     *
+     * 0x48 was 0x83FF, which I introduced from the RT-900's formula. It is
+     * absent from both images too. 0xB3FF is present, carries the same maximum
+     * gain fields of 63 and 15, and is what this radio's own initialisation
+     * uses. The base bits differ and the RT-900's are not authority for this
+     * board -- borrowing its AGC values already proved that.
+     */
+
     /* 0x47 is left as the RT-950's own OEM value. 0x6042 | 0xDB27 = 0xFB67,
      * taken from this radio's firmware rather than a sibling's, so it is the
      * better authority for this chip. */
-    bk4829_write_reg(chip, 0x47, 0xFB67);
+    bk4829_write_reg(chip, 0x47, 0x6142);
 
     /* 0x48 now follows the shape Radtel use in their receive path rather than
      * the initialisation default.
@@ -515,7 +548,7 @@ void bk4829_set_af_rx(uint8_t chip)
      * meanings: it is the value the vendor's own receive path produces with the
      * volume calibration at full scale. If it does not help, the next step is
      * finding where the OEM reads its AF calibration, not further guessing. */
-    bk4829_write_reg(chip, 0x48, 0x8000u | (63u << 4) | 15u);   /* 0x83FF */
+    bk4829_write_reg(chip, 0x48, 0xB3FF);
 }
 
 /* ========================================================================

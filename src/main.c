@@ -956,7 +956,28 @@ int main(void)
          * REG_48 with the receive gain, temporarily undoing this.
          */
         bk4829_set_af_rx(BK4829_CHIP0);
-        bk4829_set_af_rx(BK4829_CHIP1);
+
+        /*
+         * Chip 1's audio output is silenced, not configured for receive.
+         *
+         * This radio has two BK4829s sharing one audio bus, and only chip 0 is
+         * tuned. Chip 1 sits in standby on no frequency, but its AF output has
+         * been enabled this whole time -- first by the beep configuration above,
+         * and then by the receive configuration that replaced it. An untuned
+         * demodulator driving the same bus as the tuned one is a second, unrelated
+         * signal mixed into the audio.
+         *
+         * rx_audio_path() in rung 5 already zeroes these two registers on chip 1,
+         * so this was suspected before. It did not stick because this code runs
+         * afterwards and undoes it. That is the same clobber that left the AF
+         * path in beep mode: configuration applied in app_init, overwritten here.
+         *
+         * Zeroing 0x47 and 0x48 takes chip 1 off the audio bus entirely. If a
+         * second receiver is ever wanted, for dual watch, it needs tuning first
+         * and then its own decision about which chip owns the speaker.
+         */
+        bk4829_write_reg(BK4829_CHIP1, 0x47, 0x0000);
+        bk4829_write_reg(BK4829_CHIP1, 0x48, 0x0000);
         dbg_reg("[AUD]   C0 REG48 restored=0x",
                 bk4829_read_reg(BK4829_CHIP0, 0x48));
 
