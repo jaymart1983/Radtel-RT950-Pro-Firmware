@@ -35,6 +35,23 @@ static const char UPDATE[]    = "UPDATE";
 /* NVIC: UART4 is IRQ52. */
 #define UART4_IRQn      52
 
+/* Which UART the handshake arrived on.
+ *
+ * The listener was wired to UART4 only, because that is the wire. The BLE
+ * module is a transparent serial bridge on USART1, so a handshake can equally
+ * arrive from a phone or laptop over Bluetooth -- and then every reply, and
+ * the entire block transfer, has to go back the same way. Recording the source
+ * is what lets the updater answer on whichever link asked.
+ *
+ * Defaults to UART4 so the wire keeps working unchanged if nothing ever
+ * arrives over Bluetooth. */
+static USART_TypeDef *volatile trigger_uart = UART4;
+
+USART_TypeDef *update_listener_source(void)
+{
+    return trigger_uart;
+}
+
 static volatile uint8_t hs_matched;   /* bytes of HANDSHAKE matched so far */
 static volatile uint8_t up_matched;   /* bytes of UPDATE matched so far */
 static volatile uint8_t stage;        /* 0 = want handshake, 1 = want UPDATE */
@@ -83,12 +100,12 @@ uint8_t update_listener_triggered(void) { return triggered; }
 /* Blocking single-byte TX. Used only to ACK, where a couple of character times
  * of spinning inside the ISR is harmless and far simpler than wiring up TX
  * interrupts for two bytes. */
-static void uart4_putc_blocking(uint8_t c)
+static void listener_putc_blocking(uint8_t c)
 {
-    while (!(UART4->SR & USART_SR_TXE))
+    while (!(trigger_uart->SR & USART_SR_TXE))
         ;
-    UART4->DR = c;
-    while (!(UART4->SR & USART_SR_TC))
+    trigger_uart->DR = c;
+    while (!(trigger_uart->SR & USART_SR_TC))
         ;
 }
 
@@ -159,6 +176,12 @@ void update_listener_enter_bootloader(void)
     updater_run();
 }
 
+void update_listener_feed_from(uint8_t c, USART_TypeDef *src)
+{
+    trigger_uart = src;
+    update_listener_feed(c);
+}
+
 void update_listener_feed(uint8_t c)
 {
     rx_count++;
@@ -173,7 +196,7 @@ void update_listener_feed(uint8_t c)
             if (++hs_matched == HANDSHAKE_LEN) {
                 hs_matched = 0;
                 stage = 1;
-                uart4_putc_blocking(ACK_BYTE);
+                listener_putc_blocking(ACK_BYTE);
             }
         } else {
             hs_matched = (c == (uint8_t)HANDSHAKE[0]) ? 1 : 0;
@@ -186,7 +209,7 @@ void update_listener_feed(uint8_t c)
         if (++up_matched == UPDATE_LEN) {
             up_matched = 0;
             triggered = 1;
-            uart4_putc_blocking(ACK_BYTE);
+            listener_putc_blocking(ACK_BYTE);
             update_listener_enter_bootloader();   /* does not return */
         }
     } else {

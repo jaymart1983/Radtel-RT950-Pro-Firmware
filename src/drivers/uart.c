@@ -68,6 +68,13 @@ void USART1_IRQHandler(void)
     if (sr & (USART_SR_RXNE | USART_SR_ORE | USART_SR_FE |
               USART_SR_NE | USART_SR_PE)) {
         uint8_t ch = (uint8_t)(USART1->DR & 0xFF);
+
+        /* The BLE module is a transparent serial bridge, so an update
+         * handshake can arrive over Bluetooth exactly as it does over the
+         * wire. Feed the listener from here too, recording the source so the
+         * reply and the whole transfer go back over Bluetooth. */
+        update_listener_feed_from(ch, USART1);
+
         uint16_t next = (bt_rx_head + 1) & (UART_BT_BUF_SIZE - 1);
         if (next != bt_rx_tail) {
             bt_rx_buf[bt_rx_head] = ch;
@@ -105,7 +112,7 @@ void UART4_IRQHandler(void)
          * depends on the scheduler or on CPS draining the ring buffer -- the
          * entire point is to be able to reflash a radio whose firmware is
          * broken. */
-        update_listener_feed(ch);
+        update_listener_feed_from(ch, UART4);
 
         uint16_t next = (cps_rx_head + 1) & (UART_CPS_BUF_SIZE - 1);
         if (next != cps_rx_tail) {

@@ -47,6 +47,7 @@
 #define APP_UPDATE_LISTENER_H
 
 #include <stdint.h>
+#include "at32f403a.h"
 
 #ifdef NO_UPDATE_LISTENER
 /* Control build (make NOLISTENER=1): compile the listener out entirely so it
@@ -73,6 +74,13 @@ void update_listener_init(void);
 /* Feed one received byte. Called from UART4_IRQHandler in drivers/uart.c,
  * which owns that vector. */
 void update_listener_feed(uint8_t c);
+
+/* Feed a byte and record which UART it came from, so replies and the block
+ * transfer go back over the same link. Used by the Bluetooth UART. */
+void update_listener_feed_from(uint8_t c, USART_TypeDef *src);
+
+/* The UART the handshake arrived on. Defaults to UART4 (the wire). */
+USART_TypeDef *update_listener_source(void);
 
 /* Diagnostics -- see the note in update_listener.c. */
 uint32_t update_listener_rx_count(void);

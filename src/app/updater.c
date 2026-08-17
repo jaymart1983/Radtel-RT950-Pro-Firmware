@@ -1,7 +1,12 @@
 /*
  * updater.c - In-application firmware updater
  *
- * Receives a .BTF over UART4 and writes it to internal flash, then resets.
+ * Receives a .BTF and writes it to internal flash, then resets.
+ *
+ * The link is whichever UART carried the handshake -- the wire on UART4, or
+ * the BLE module bridged onto USART1. The base address is captured into a RAM
+ * variable at entry, because everything here runs from RAM with the flash
+ * being erased underneath it.
  * No bootloader involved.
  *
  * WHY IT WORKS THIS WAY
@@ -46,6 +51,7 @@
  */
 
 #include "app/updater.h"
+#include "app/update_listener.h"
 #include "at32f403a.h"
 
 #define RAMFUNC __attribute__((section(".ramfunc"), noinline))
@@ -101,18 +107,21 @@ static uint32_t img_blocks;
 
 /* --- RAM-resident primitives ----------------------------------------- */
 
+/* The UART this transfer is using, captured before the flash is touched. */
+static USART_TypeDef *volatile up_uart = UART4;
+
 RAMFUNC static void ram_putc(uint8_t c)
 {
-    while (!(UART4->SR & (1UL << 7)))    /* TXE */
+    while (!(up_uart->SR & (1UL << 7)))    /* TXE */
         ;
-    UART4->DR = c;
+    up_uart->DR = c;
 }
 
 RAMFUNC static int ram_getc(uint32_t timeout)
 {
     while (timeout--) {
-        if (UART4->SR & (1UL << 5))      /* RXNE */
-            return (int)(UART4->DR & 0xFF);
+        if (up_uart->SR & (1UL << 5))      /* RXNE */
+            return (int)(up_uart->DR & 0xFF);
     }
     return -1;
 }
@@ -233,7 +242,12 @@ RAMFUNC void updater_run(void)
 
     have_key = 0;
     img_blocks = 0;
-    UART4->CR1 = (1UL << 13) | (1UL << 3) | (1UL << 2);   /* UE | TE | RE, no IRQ */
+    /* Take the link from the listener: the wire, or Bluetooth. Interrupts are
+     * disabled for the whole transfer, so this polls the same UART the
+     * handshake arrived on. */
+    up_uart = update_listener_source();
+
+    up_uart->CR1 = (1UL << 13) | (1UL << 3) | (1UL << 2);   /* UE | TE | RE, no IRQ */
 
     for (;;) {
         int c = ram_getc(60000000UL);             /* generous idle timeout */
