@@ -127,6 +127,10 @@
  */
 #define SQL_OPEN_RSSI 180u
 
+/* How long the open condition must hold before the audio opens. Interference
+ * here is momentary; speech is not. */
+#define SQL_OPEN_MS 30u
+
 #define Y_BATT      196
 #define Y_BATT_BAR  (Y_BATT + 26)
 #define BATT_BAR_W  140
@@ -518,7 +522,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLLVL", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLDEB", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -646,8 +650,34 @@ void rung5_audio_gate(void)
     }
 
     uint16_t rssi = bk4829_read_rssi(RX_CHIP);
-    uint8_t  sql  = (bk4829_is_squelch_open(RX_CHIP)
+    uint8_t  raw  = (bk4829_is_squelch_open(RX_CHIP)
                      && rssi >= SQL_OPEN_RSSI) ? 1u : 0u;
+
+    /*
+     * Require the open condition to persist before acting on it.
+     *
+     * Raising the threshold alone did not settle the squelch: it went from 29
+     * idle openings in fifteen seconds to a handful, because some of the
+     * interference on this channel reaches the same strength as a weak signal.
+     * Discriminating those two by amplitude alone is not possible.
+     *
+     * They differ in duration instead. Speech sustains for as long as somebody
+     * is talking; the openings seen here are momentary. So the level decides
+     * whether a sample counts, and this decides whether enough samples in a row
+     * counted.
+     *
+     * 30 ms at the audio task rate. Short enough to be inaudible at the start of
+     * a transmission, long enough that a brief burst never reaches the speaker.
+     */
+    static uint8_t open_run;
+    if (raw) {
+        if (open_run < (SQL_OPEN_MS / TICK_AUDIO_MS))
+            open_run++;
+    } else {
+        open_run = 0;
+    }
+
+    uint8_t sql = (open_run >= (SQL_OPEN_MS / TICK_AUDIO_MS)) ? 1u : 0u;
 
     /* Log the gate's OWN samples at a transition. The display prints a
      * separate RSSI read 33 ms apart, which does not correspond to the value

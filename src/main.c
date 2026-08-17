@@ -911,6 +911,25 @@ int main(void)
     gpio_config_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN,
                     GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_set_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN);
+
+    /*
+     * Mute the speaker as the second thing this firmware does, after the power
+     * latch and before everything else.
+     *
+     * The burst of noise at power on arrives BEFORE the display flashes, and
+     * moving the mute to the top of hw_init did not remove it, so it is
+     * happening earlier still. Only the latch has to precede this.
+     *
+     * There is a floor to how much of it we can remove. The bootloader runs
+     * before any of our code, and at reset these pins are floating inputs, so
+     * whatever the hardware does by default is what the speaker does from the
+     * moment power is applied until this line executes. If noise remains after
+     * this, it is coming from before our firmware is running at all and the fix
+     * is not in the application.
+     */
+    gpio_config_pin(SPK_MUTE_PORT, SPK_MUTE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_set_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);        /* PE1 HIGH = muted */
+
     IWDG_FEED();
 
     /* Arm the soft update listener BEFORE anything else.
