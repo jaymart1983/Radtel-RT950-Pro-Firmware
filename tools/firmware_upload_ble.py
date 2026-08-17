@@ -38,6 +38,14 @@ import os
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# Neither PYTHONPATH nor the environment survives `open -a`, which is how this
+# has to be launched on macOS (see tools/make_ble_app.sh). So find the user's
+# site-packages ourselves rather than relying on inherited state.
+_site = os.path.expanduser("~/Library/Python/%d.%d/lib/python/site-packages"
+                           % sys.version_info[:2])
+if os.path.isdir(_site):
+    sys.path.append(_site)
 from firmware_upload import (          # noqa: E402
     build_packet, parse_response,
     CMD_DATA, CMD_END, CMD_PROBE, CMD_MODEL, CMD_PKG_COUNT,
@@ -154,12 +162,21 @@ async def cmd_upload(address, path):
             sys.exit(f"no known data characteristic; module exposes {sorted(uuids)}")
         print(f"connected, data characteristic {data_uuid}")
 
+        # Authenticate first: the module gates the data path behind it, and
+        # the same exchange sets its UART baud to match the radio's USART1.
+        await authenticate(client, None, baud_sel=6)
+        await asyncio.sleep(0.3)
+
         link = BleLink(client, data_uuid)
+        print("  enabling notifications...")
         await link.start()
+        print("  notifications on")
 
         # Burst handshake -- the matcher times out between slow bytes, and a
         # BLE write arrives as one lump in any case.
+        print("  sending handshake...")
         await link.write(HANDSHAKE_STRING)
+        print("  handshake sent, waiting for ACK")
         if not await link.wait_byte(ACK_BYTE, 3.0):
             sys.exit("no ACK to handshake over BLE")
         await link.write(UPDATE_STRING)
@@ -210,13 +227,153 @@ async def cmd_upload(address, path):
         print("update finalized -- radio should reboot")
 
 
+async def authenticate(client, link, baud_sel=6):
+    """Run the module's authentication, which also sets its UART baud.
+
+    The module does not pass data through until this completes, and step 1 is
+    what configures the baud on its serial side -- byte 4 of the 20-byte serial
+    is the selector (5=9600, 6=115200, 7=57600). That matters more than the
+    authentication itself here: with the module at the wrong rate, a 14-byte
+    handshake arrived at the radio as 45 misframed bytes, which is how this was
+    found.
+
+    We do not verify the returned key. The check exists so the phone app can
+    confirm it is talking to a genuine radio; we already know what we are
+    talking to, and the transfer is verified by the CRC on every block and by
+    the updater reading back each halfword it writes.
+
+    Format from docs/bluetooth.md: bytes 0-3 = 0x3F, byte 4 = baud selector,
+    bytes 5-19 = values 0-98.
+    """
+    serial = bytearray(20)
+    serial[0:4] = b"\x3f\x3f\x3f\x3f"
+    serial[4] = baud_sel
+    for i in range(5, 20):
+        serial[i] = (i * 7) % 99          # deterministic, keeps a rerun identical
+
+    got = bytearray()
+
+    def on_notify(_s, data):
+        got.extend(data)
+
+    await client.start_notify(UUID_DATA_FALLBACK, on_notify)
+    await client.write_gatt_char(UUID_CONTROL, bytes(serial), response=True)
+
+    for _ in range(30):
+        await asyncio.sleep(0.1)
+        if len(got) >= 20:
+            break
+
+    await client.stop_notify(UUID_DATA_FALLBACK)
+
+    if len(got) >= 5 and all(b == 0x21 for b in got[0:5]):
+        print(f"  authenticated (key challenge received, baud selector {baud_sel})")
+        return True
+    print(f"  authentication unclear, got {bytes(got)!r}")
+    return False
+
+
+async def cmd_setbaud(address, sel):
+    """Authenticate, then ask the module to change its UART baud.
+
+    Writes to ff31 are consumed by the authentication exchange until it has
+    run -- an AT command sent cold comes back as the key challenge rather than
+    an AT reply, which is what happened the first time. So authenticate, then
+    send AT+BAUD=N.
+
+    Selector mapping from docs/bluetooth.md: 5=9600, 6=115200, 7=57600.
+    """
+    async with BleakClient(address) as client:
+        await authenticate(client, None, baud_sel=int(sel))
+        await asyncio.sleep(0.4)
+
+        got = bytearray()
+
+        def on_notify(_s, data):
+            got.extend(data)
+
+        await client.start_notify(UUID_DATA_FALLBACK, on_notify)
+        cmd = f"AT+BAUD={sel}"
+        print(f"  -> {cmd}")
+        await client.write_gatt_char(UUID_CONTROL, cmd.encode(), response=True)
+        await asyncio.sleep(1.5)
+        print(f"  <- {bytes(got)!r}")
+        await client.stop_notify(UUID_DATA_FALLBACK)
+
+
+async def cmd_at(address, command):
+    """Send an AT command to the BLE module over the ff31 control channel.
+
+    The module's UART side is transparent, so its baud rate has to match the
+    radio's USART1 (115200). If it does not, bytes arrive misframed: writing a
+    14-byte handshake produced 45 bytes at the radio, which is what a wrong
+    baud looks like from the far end.
+
+    Mapping from docs/bluetooth.md: AT+BAUD=5 is 9600, 6 is 115200, 7 is 57600.
+    """
+    async with BleakClient(address) as client:
+        got = bytearray()
+
+        def on_notify(_s, data):
+            got.extend(data)
+
+        try:
+            await client.start_notify(UUID_DATA_FALLBACK, on_notify)
+        except Exception as e:
+            print(f"  (no notify on data channel: {e})")
+
+        print(f"  -> {command}")
+        await client.write_gatt_char(UUID_CONTROL, command.encode(), response=True)
+        await asyncio.sleep(1.5)
+        print(f"  <- {bytes(got)!r}")
+
+
+async def cmd_info(address):
+    """Connect and list every service and characteristic.
+
+    Worth doing before a flash: it confirms which data characteristic the
+    module actually exposes and whether it supports write-without-response,
+    rather than assuming from the advertised service UUID.
+    """
+    async with BleakClient(address) as client:
+        for svc in client.services:
+            print(f"service {svc.uuid}  {svc.description}")
+            for ch in svc.characteristics:
+                print(f"   char {ch.uuid}  props={','.join(ch.properties)}")
+
+
+def _run(coro):
+    import traceback
+    try:
+        asyncio.run(coro)
+    except Exception:
+        traceback.print_exc()
+        sys.stdout.flush()
+
+
 def main():
+    # LaunchServices detaches stdout, so inside the .app bundle print() has
+    # nowhere to go and any failure is invisible. When stdout is not a terminal,
+    # mirror everything to a known file the caller can read back.
+    if not sys.stdout.isatty():
+        path = os.path.expanduser("~/.rt950/ble.log")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        f = open(path, "w", buffering=1)
+        sys.stdout = f
+        sys.stderr = f
+
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     if sys.argv[1] == "scan":
-        asyncio.run(cmd_scan())
+        _run(cmd_scan())
+    elif sys.argv[1] == "setbaud" and len(sys.argv) == 4:
+        _run(cmd_setbaud(sys.argv[2], sys.argv[3]))
+    elif sys.argv[1] == "at" and len(sys.argv) == 4:
+        _run(cmd_at(sys.argv[2], sys.argv[3]))
+    elif sys.argv[1] == "info" and len(sys.argv) == 3:
+        _run(cmd_info(sys.argv[2]))
     elif sys.argv[1] == "upload" and len(sys.argv) == 4:
-        asyncio.run(cmd_upload(sys.argv[2], sys.argv[3]))
+        _run(cmd_upload(sys.argv[2], sys.argv[3]))
     else:
         sys.exit(__doc__)
 

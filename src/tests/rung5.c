@@ -43,6 +43,8 @@
 #include "app/channel.h"
 #include "app/audio.h"
 #include "app/bluetooth.h"
+#include "drivers/uart.h"
+#include "at32f403a.h"
 #include "drivers/gpio.h"
 #include "rt950_pinmap.h"
 #include "debug_uart.h"
@@ -485,6 +487,66 @@ void rung5_display(void)
             /* Both chips side by side: RSSI (0x67) and the noise/status word
              * (0x0C). The chip on the UHF path is the one whose RSSI moves when
              * a UHF transmitter keys nearby. */
+            /* Bytes seen on the Bluetooth UART.
+             *
+             * The BLE handshake is being written to the module's ffe1
+             * characteristic and the radio is not acknowledging. That has two
+             * very different causes -- the module is not forwarding to USART1
+             * at all, or it is and the reply is not getting back -- and this
+             * counter separates them. If it stays at zero while a BLE client
+             * writes, nothing is reaching the CPU and the fault is in the
+             * module or its baud rate, not in our listener. */
+            /* Drain and print whatever arrived on the Bluetooth UART.
+             *
+             * The count alone said 14 bytes written over BLE arrive as 45,
+             * which is a baud mismatch, but not which baud. The actual bytes
+             * settle it: at 3x too fast each real byte smears into about three,
+             * and the bit pattern shows the ratio directly. Guessing rates one
+             * rebuild at a time would be slower and less certain. */
+            /* Cycle USART1 through the standard baud rates.
+             *
+             * The module's rate cannot be set from the host -- every write to
+             * ff31 is consumed by the authentication exchange, which needs a
+             * model-specific step we do not have -- so find its rate by
+             * listening at each candidate instead. The correct one will show
+             * "PROGRAMBT9000U" in the dump below; the wrong ones show smeared
+             * bytes or zeros.
+             *
+             * BRR = 60 MHz / baud. */
+            {
+                static const uint32_t bauds[] = { 9600, 19200, 38400, 57600, 115200 };
+                static uint8_t bi;
+                static uint8_t dwell;
+
+                if (++dwell >= 4) {          /* ~4 s per rate */
+                    dwell = 0;
+                    bi = (uint8_t)((bi + 1) % 5);
+                    USART1->CR1 = 0;
+                    USART1->BRR = (uint16_t)(60000000UL / bauds[bi]);
+                    USART1->CR1 = USART_CR1_TE | USART_CR1_RE |
+                                  USART_CR1_RXNEIE | USART_CR1_UE;
+                    uart_bt_rx_flush();
+                    dbg_puts("[RUNG5] listening at ");
+                    dbg_dec_u32(bauds[bi]);
+                    dbg_newline();
+                }
+            }
+
+            {
+                uint16_t n = uart_bt_rx_available();
+                if (n) {
+                    dbg_puts("[RUNG5] btraw:");
+                    for (uint16_t k = 0; k < n && k < 48; k++) {
+                        int16_t c = uart_bt_rx_read();
+                        if (c < 0) break;
+                        dbg_puts(" ");
+                        dbg_hex8((uint8_t)c);
+                    }
+                    dbg_newline();
+                    uart_bt_rx_flush();
+                }
+            }
+
             dbg_puts("[RUNG5] chip0 rssi=");
             dbg_hex32(bk4829_read_reg(BK4829_CHIP0, 0x67));
             dbg_puts(" st=");

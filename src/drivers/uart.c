@@ -170,7 +170,22 @@ void uart_bt_init(void)
     USART1->CR2 = 0;   /* see uart_acc_init: framing must not be inherited */
     USART1->CR3 = 0;
 
-    USART1->BRR = 521;
+    /* 38400, not 115200.
+     *
+     * Measured: 14 bytes written over BLE arrived as 45 bytes of 0x00 with
+     * USART1 at 115200. All-zero rather than garbled text means a sustained
+     * low, i.e. a transmitter far slower than the receiver, and the timing
+     * pins it down -- 45 byte-times at 115200 is about 3.9 ms, and 14 bytes at
+     * 38400 takes about 3.6 ms.
+     *
+     * The module's own baud did not move when its authentication was sent with
+     * the 115200 selector, so the radio matches the module rather than the
+     * other way round. BRR = 60 MHz / 38400 = 1563.
+     *
+     * The OEM ran this UART at 115200, so either its module is configured
+     * differently or the selector needs a value we have not found. Worth
+     * revisiting: 115200 would make Bluetooth flashing three times faster. */
+    USART1->BRR = 1563;
     USART1->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
 
     NVIC_SetPriority(USART1_IRQn, 1);  /* OEM: preempt=1 */

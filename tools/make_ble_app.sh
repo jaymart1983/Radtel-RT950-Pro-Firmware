@@ -83,7 +83,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 echo '</plist>' >> "$APP/Contents/Info.plist"
 
-codesign --force --sign - "$APP/Contents/MacOS/blepython" >/dev/null 2>&1 || true
+# Sign the whole BUNDLE, not just the inner binary.
+#
+# TCC reads the usage description from the signed bundle identity. Signing only
+# Contents/MacOS/blepython leaves the bundle itself unsigned, so macOS never
+# associates Info.plist with the running process and kills it for a missing
+# NSBluetoothAlwaysUsageDescription -- with the plist sitting right there, valid
+# and correct. That failure is indistinguishable from having no plist at all,
+# which is exactly how it was misdiagnosed the first time.
+codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 
 echo "built $APP"
 echo
