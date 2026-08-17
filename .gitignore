@@ -81,3 +81,16 @@ assembly/.r2*
 images/*.BTF
 logs/
 *.BTF
+
+# Radtel's own firmware, and anything derived from it.
+#
+# Removed from this repository over licensing: the OEM images, the bootloader
+# dump, the decrypted builds and the vendor server capture are Radtel's
+# property, not ours, and a fork of a GPL project is not a licence to
+# redistribute them. The reverse-engineering notes that cite them stay -- those
+# are our own observations, and describing what a binary does is not the same
+# as shipping it.
+#
+# The files remain on the developer's machine; they are simply not published
+# from here. Supply your own copy from the vendor's updater if you need one.
+binary/

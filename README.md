@@ -66,6 +66,21 @@ and should be treated as unverified until it has.
 
 ![Example Test](docs/screenshots/screenshot_1.jpg)
 
+## Vendor Firmware
+
+Radtel's own firmware images are **not included in this repository**, and the
+`binary/` directory is ignored. Those images, the bootloader dump and the
+decrypted builds are Radtel's property; forking a GPL project does not grant
+the right to redistribute them.
+
+The reverse-engineering notes throughout this tree still cite them by version
+and address. That is deliberate and is a different thing -- describing what a
+binary does is our own work; shipping the binary is not.
+
+If you need a stock image (to restore the radio, or to follow the RE notes),
+get it from Radtel's own updater, `RT-950_EnUPDATE.exe`, and place it wherever
+you like. Nothing in the build depends on it.
+
 ## Building
 
 ### Prerequisites
@@ -96,8 +111,9 @@ python3 tools/firmware_upload.py upload /dev/ttyUSB0 build/rt950-custom.BTF -v
 # Radio already in bootloader (side buttons held at power-on)
 python3 tools/firmware_upload.py upload /dev/ttyUSB0 build/rt950-custom.BTF --ptt -v
 
-# Reset back to default firmware
-python3 tools/firmware_upload.py upload /dev/ttyUSB0 binary/RT_950Pro_V0.27_260203/RT_950Pro_V0.27_260203.BTF --ptt -v
+# Reset back to stock firmware.
+# The OEM .BTF is not distributed here -- see "Vendor firmware" below.
+python3 tools/firmware_upload.py upload /dev/ttyUSB0 /path/to/RT_950Pro_stock.BTF --ptt -v
 ```
 
 ### Upload over Bluetooth
