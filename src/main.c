@@ -365,11 +365,21 @@ void hw_init(void)
      */
     gpio_config_pin(SPK_MUTE_PORT, SPK_MUTE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_set_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);        /* PE1 HIGH = muted */
+    /* Power the amplifier UP here, while the mute above is already asserted.
+     *
+     * An amplifier makes a noise when it powers on, and the mute does not
+     * suppress that. Holding it unpowered through boot and switching it on
+     * later just moves the transient to a point where it is heard on its own,
+     * which is the burst shortly after startup. Bringing it up now, behind the
+     * mute, means it happens once, silently, before anything else is running.
+     *
+     * From here the amplifier stays powered and the gate owns only the mute.
+     * Two owners for the speaker was what produced the original startup noise. */
     gpio_config_pin(PA_ENABLE_PORT, PA_ENABLE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_clear_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);    /* amplifier unpowered */
+    gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
     gpio_config_pin(AMP_EN_PORT, AMP_EN_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_clear_pin(AMP_EN_PORT, AMP_EN_PIN);
-    dbg_puts("[DBG] speaker muted and amplifier down for boot\n");
+    gpio_set_pin(AMP_EN_PORT, AMP_EN_PIN);
+    dbg_puts("[DBG] speaker muted, amplifier powered behind the mute\n");
 
 
     /* Boot indicator: 3 backlight blinks. Blocking delays, since the scheduler

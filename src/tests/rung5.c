@@ -493,7 +493,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 TAILS", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 AMPQUIET", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -613,20 +613,10 @@ void rung5_audio_gate(void)
      * opened during bring-up before squelch had any say in it. */
     if (audio_startup_hold) {
         audio_startup_hold--;
+        /* Mute only. The amplifier is powered once in hw_init, behind this
+         * mute, and left alone: cycling its power here produced a turn-on
+         * transient of its own, heard as a burst shortly after startup. */
         audio_speaker_mute();
-        /* Hold the amplifier down too, not just the mute.
-         *
-         * Muting alone did not stop the burst at power on, because the
-         * amplifier is brought up by rx_audio_path() before the scheduler ever
-         * runs this task, and it is loud from the moment it has power. Keeping
-         * the power stage down until the receiver has settled is what actually
-         * silences it. */
-        gpio_clear_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
-        gpio_clear_pin(AMP_EN_PORT, AMP_EN_PIN);
-        if (audio_startup_hold == 0) {
-            gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
-            gpio_set_pin(AMP_EN_PORT, AMP_EN_PIN);
-        }
         return;
     }
 
