@@ -7,36 +7,60 @@ Open-source bare-metal firmware for the **Radtel RT-950 Pro** handheld radio.
 ## Status
 
 > [!WARNING]
-> This is heavily work-in-progress and still is ridden with bugs. Early hardware bring-up. Boot screen, LEDs, LCD, and GPIO confirmed working on real hardware.
+> Work in progress. The receiver works and the radio can be flashed over
+> Bluetooth, but this is bring-up firmware, not a daily driver. It does not
+> transmit.
 
-### Hardware Confirmed
+Development follows a test ladder: each rung is built, flashed, and verified on
+real hardware before the next one is written. Rungs 1-5 have passed.
 
-- **LCD**: ST7789V 240x320 via 8080 parallel bus (PD0-PD15), custom text rendering
-- **LEDs**: Red (PC13), Green (PC14)
-- **Backlight**: Primary (PC6), Secondary (PB3)
-- **Power latch**: PB9
-- **Band relay**: PC4
-- **Boot**: Custom firmware loads and runs via OEM bootloader
+| # | Rung | Proves |
+|---|---|---|
+| 1 | Scheduler + inputs | Tasks dispatch; keypad and encoder produce events |
+| 2 | Display from events | The event path drives the screen |
+| 3 | Channel store | 990-channel table decodes against known values |
+| 4 | VFO + settings | Wear-levelled config reads back real frequencies |
+| 5 | Receiver | Tunes a real channel; audible audio from a real transmission |
 
-### What's Implemented (Roughly Code-Complete, Untested)
+### Confirmed On Hardware
 
-- **Hardware drivers**: GPIO, SPI2 (flash), bit-bang SPI (BK4829), bit-bang I2C (SI4732), USART1/3/UART4, ADC2, DAC1+TIM6+DMA, ST7789V LCD (8080 parallel), DMA1/DMA2
-- **RF control**: Dual BK4829 transceiver driver, frequency programming, TX power levels, calibration tables from flash
-- **Application layer**: Dual VFO (A/B/C), PTT with active-low relay control, keypad scanner with debounce, rotary encoder, S-meter, menu system, frequency entry
-- **Digital modes**: APRS (hardware FSK via BK4829, MIC-E packets), DTMF encode/decode, CTCSS/DCS tone generation
-- **Receivers**: SI4732 AM/FM/SSB broadcast radio, FM broadcast with presets, weather channels
-- **Data**: SPI flash layout (990 channels, VFO configs, settings), wear-leveled NV storage, CPS programming protocol (UART4)
-- **Comms**: GPS NMEA parser, Bluetooth BLE data bridge, VOX, NOAA weather radio (SI4732 WB)
-- **UI**: Display rendering, splash screen, zone browser, text input, scanner, spectrum analyzer, hierarchical 12-category menu
-- **Radio**: Cross-band repeat (A->B, B->A, duplex), band-specific relay routing, interrupt-driven UART
-- **Safety**: PTT relay polarity verified (active-low), PA gate timing, TX band limits
-- **Tools**: BTF firmware encrypt/decrypt, CPS flash read/write, firmware upload with auto-restart
+- **Display**: ST7789V 240x320 over 8080 parallel; fonts read from SPI flash
+  (all column-major), including the three CJK faces
+- **Inputs**: keypad, rotary encoder (EXTI both-edge quadrature), side keys,
+  power knob
+- **SPI flash**: full 4 MB map; channel table, VFO records, settings, fonts
+- **Receiver**: BK4829 tunes and demodulates real traffic with audible audio
+- **Bluetooth**: firmware flashing over BLE, 27 KB in 7-8 s, no cable
+- **Power saving**: backlight and keypad illumination blank on an idle timeout;
+  green LED heartbeat while dark
+- **In-app updater**: reflash from the running application, over cable or BLE
 
-### What's Not Done
+### Known Issues
 
-- Most peripherals untested on hardware (SPI flash, BK4829, SI4732, GPS, keypad, encoder)
-- Bluetooth audio streaming (AT commands only)
-- Voice prompt audio samples (tone patterns only)
+- **Audio quality is poor on some channels.** The wide/narrow bandwidth flag is
+  read from flash but never programmed into the BK4829, so every channel
+  receives at one fixed bandwidth. Leading suspect.
+- AGC and calibration registers are hardcoded where the OEM loads per-radio
+  calibration from flash
+- Case runs warm after extended use
+- FONT_DISPLAY base address unconfirmed
+- SI4732 identity unresolved (PN reads 0x3F)
+
+### Not Started
+
+- **Transmit.** Rung 5 deliberately never keys the PA: it is legally regulated,
+  it can damage a PA driven into a bad load, and the calibration data that
+  gives power settings their meaning has not been validated. TX gets its own
+  rung, entered deliberately, after receive is fully trusted.
+- Bluetooth audio streaming (data bridge only)
+- Voice prompts (tone patterns only)
+
+### Larger Untested Surface
+
+A great deal of application code exists from earlier work -- menus, scanner,
+APRS, DTMF, CTCSS/DCS, GPS, SI4732, cross-band repeat, spectrum analyzer. It
+compiles and is roughly code-complete, but it has not been through the ladder
+and should be treated as unverified until it has.
 
 ### Example Hardware Test
 
@@ -63,6 +87,8 @@ make clean            # Remove build artifacts
 
 ### Upload to Radio
 
+Over the cable:
+
 ```bash
 # Normal upload (auto-enters bootloader via PROGRAMBT9000U handshake)
 python3 tools/firmware_upload.py upload /dev/ttyUSB0 build/rt950-custom.BTF -v
@@ -73,6 +99,41 @@ python3 tools/firmware_upload.py upload /dev/ttyUSB0 build/rt950-custom.BTF --pt
 # Reset back to default firmware
 python3 tools/firmware_upload.py upload /dev/ttyUSB0 binary/RT_950Pro_V0.27_260203/RT_950Pro_V0.27_260203.BTF --ptt -v
 ```
+
+### Upload over Bluetooth
+
+No cable. A 27 KB image takes 7-8 seconds. The radio must already be running
+firmware with the in-app updater -- the bootloader itself has no BLE.
+
+```bash
+python3 tools/firmware_upload_ble.py scan
+```
+
+```bash
+python3 tools/firmware_upload_ble.py upload <address> build/rt950-custom.BTF
+```
+
+**macOS needs a signed bundle for this.** CoreBluetooth kills any process whose
+Info.plist lacks `NSBluetoothAlwaysUsageDescription`, with SIGABRT and no Python
+traceback -- it looks like a crash, not a permissions refusal. Build the wrapper
+once:
+
+```bash
+sh tools/make_ble_app.sh
+```
+
+Then grant Bluetooth to "BLEPython" in System Settings > Privacy & Security,
+and launch through it (the bundle must go through LaunchServices, not be exec'd
+directly, or macOS attributes the request to the parent process):
+
+```bash
+open -a ~/.rt950/BLEPython.app --args $PWD/tools/firmware_upload_ble.py upload <address> build/rt950-custom.BTF
+```
+
+Output goes to `~/.rt950/ble.log`, because LaunchServices detaches stdout.
+
+See [docs/bluetooth.md](docs/bluetooth.md) for the protocol, the baud-selector
+mapping, and why chunk size is not a tuning knob.
 
 ### Hardware Tests
 

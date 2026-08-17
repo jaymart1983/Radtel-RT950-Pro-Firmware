@@ -2,6 +2,66 @@
 
 All notable changes to the RT-950 Pro custom firmware are documented here.
 
+## [0.0.4] - 2026-08-16
+
+Receiver works end to end, and the radio can now be flashed over Bluetooth
+with no cable.
+
+### Test ladder
+
+Rungs 1-5 built and each verified on hardware before the next was written:
+scheduler and inputs, display from events, channel store, VFO and settings,
+receiver. Rung 5 receives real traffic with audible audio.
+
+### Receiver
+
+- **Frequency was ten times too high.** Registers 0x38/0x39 take 10 Hz units,
+  not Hz, so a 462 MHz channel commanded 4.6 GHz and the synthesiser never
+  locked. This one bug invalidated several earlier "no change" test results,
+  which had been recorded as exonerating subsystems that were never reachable.
+- RSSI is register 0x67, not 0x0C
+- Squelch hysteresis: open at 165, close at 152 (idle 130-146, carrier 200+)
+- PE13 (U6R_EN) must be asserted for UHF; rf_relays_rx() enabled only the VHF
+  path, which held RSSI at a false floor
+
+### Bluetooth flashing
+
+Cable-free firmware updates, 27 KB in 7-8 seconds.
+
+- The module's UART rate is chosen by byte 4 of the authentication serial, and
+  the documented mapping is wrong: selector **2** gives 115200, not 6
+- Chunk size must stay at 20 bytes (the BLE payload limit); 32 bytes made an
+  8-second transfer take 161, and 120 bytes fails outright
+- The module silently drops what it cannot buffer -- there is no flow control
+  between its BLE side and its UART side
+
+### Power saving
+
+- Backlight blanks after 10 s idle; any key, knob, PTT or side key relights it
+- Receive deliberately does not wake it, so a busy channel cannot pin it on
+- Green LED pulses ~66 ms every 2 s while blanked, so a dark radio is still
+  visibly powered
+- Confirmed on hardware: LCD and keypad illumination both blank, which also
+  settles that PB3 is the keypad rail
+
+### Bug fixes
+
+- Updater never fed the watchdog; it runs with interrupts disabled, so nothing
+  else could either
+- Wear-levelled VFO config: base 0x008000 (was 0x009000) and slot stride 98
+  (was 96) -- both wrong, and the combination returned structured nonsense
+- Channel BCD frequency bytes were decoded in the wrong byte order, invisible
+  to a round-trip test because encoder and decoder shared the mistake
+- wl_read(&WL_SYSCFG, ...) overflowed a 64-byte stack buffer (record is 0x80)
+
+### Known issues
+
+- **Channel bandwidth is never programmed into the BK4829.** The wide/narrow
+  flag is parsed from flash, displayed, and stored in VFO state, but no code
+  writes it to the chip -- every channel receives at the fixed value in the
+  init table. This is the leading suspect for the remaining poor audio quality.
+- Case runs warm after extended use
+
 ## [0.0.3] - 2026-04-06
 
 First working speaker output, audio architecture hardware-verified.
