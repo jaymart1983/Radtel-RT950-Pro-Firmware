@@ -233,8 +233,23 @@ static void rx_audio_path(void)
     gpio_clear_pin(GPIOE, GPIO_PIN_7);              /* U3T_EN  */
     gpio_clear_pin(GPIOB, GPIO_PIN_1);              /* V3T_EN  */
     gpio_clear_pin(GPIOE, GPIO_PIN_14);             /* SW3T_EN */
-    gpio_set_pin(GPIOE, GPIO_PIN_12);               /* U3R_EN  */
-    gpio_set_pin(GPIOE, GPIO_PIN_13);               /* U6R_EN  - UHF */
+    /* Only ONE receive chain, selected by band.
+     *
+     * Both were asserted while proving the path worked, with a note that
+     * sorting out which belonged to which band could wait. It cannot: running
+     * two receive chains and their LNAs continuously draws current the radio
+     * does not need and warms the case, which is what prompted this.
+     *
+     * Split by band at 300 MHz. If UHF reception dies with PE12 released then
+     * PE12 is the UHF chain and this mapping is backwards -- an easy test, and
+     * far better than leaving both on and calling it done. */
+    if (tuned_hz >= 300000000UL) {
+        gpio_clear_pin(GPIOE, GPIO_PIN_12);         /* U3R off */
+        gpio_set_pin(GPIOE, GPIO_PIN_13);           /* U6R on  - UHF */
+    } else {
+        gpio_set_pin(GPIOE, GPIO_PIN_12);           /* U3R on  - VHF */
+        gpio_clear_pin(GPIOE, GPIO_PIN_13);         /* U6R off */
+    }
     gpio_set_pin(GPIOB, GPIO_PIN_0);                /* V3R_EN  - LNA */
 
     /* 6: amplifier rail up and speaker unmuted. */
