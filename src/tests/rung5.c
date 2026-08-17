@@ -153,6 +153,31 @@ static uint16_t drawn_rssi;
 static uint16_t audio_startup_hold;
 #define AUDIO_STARTUP_MUTE_MS 1500u
 
+/*
+ * Live AF gain, driven by the knob.
+ *
+ * The receive audio is clear but needs the volume near maximum, and register
+ * 0x48's gain fields are already at their limit, so raising them is not
+ * available as a fix. Everything tried so far has been a guess at which pin or
+ * which bit is responsible, and pin tests have been expensive and inconclusive.
+ *
+ * This asks the question directly instead. The knob writes the 6-bit AF gain
+ * field of 0x48 across its whole range while the radio is receiving:
+ *
+ *   If the level changes across the sweep, the chip's AF gain is in circuit and
+ *   maximum simply is not loud enough, which points downstream at the amplifier
+ *   stage or its gain setting.
+ *
+ *   If the level does not change at all, the chip's AF gain is NOT in circuit,
+ *   and everything we have been doing to 0x48 has been irrelevant. That would
+ *   localise the fault to the routing between the chip and the speaker and rule
+ *   out a whole class of register work.
+ *
+ * Either answer is worth more than another single pin flash, because each one
+ * eliminates half the remaining search space.
+ */
+static uint8_t af_gain = 63;
+
 /* ---- formatting ---- */
 
 static void u32_str(uint32_t v, char *out)
@@ -469,7 +494,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 QUIET", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 AFSWEEP", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -575,6 +600,19 @@ void rung5_audio_gate(void)
     if (audio_startup_hold) {
         audio_startup_hold--;
         audio_speaker_mute();
+        /* Hold the amplifier down too, not just the mute.
+         *
+         * Muting alone did not stop the burst at power on, because the
+         * amplifier is brought up by rx_audio_path() before the scheduler ever
+         * runs this task, and it is loud from the moment it has power. Keeping
+         * the power stage down until the receiver has settled is what actually
+         * silences it. */
+        gpio_clear_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
+        gpio_clear_pin(AMP_EN_PORT, AMP_EN_PIN);
+        if (audio_startup_hold == 0) {
+            gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
+            gpio_set_pin(AMP_EN_PORT, AMP_EN_PIN);
+        }
         return;
     }
 
@@ -692,11 +730,17 @@ void rung5_display(void)
         }
 
         switch (ev.type) {
+        /* Knob drives AF gain in this build, not channel. Channel selection is
+         * already proven; the open question is the audio level. */
         case EVT_ENCODER_CW:
-            if (cur_ch < CHANNEL_COUNT) cur_ch++;
+            if (af_gain < 63) af_gain++;
+            bk4829_write_reg(RX_CHIP, 0x48,
+                             0x8000u | ((uint16_t)af_gain << 4) | 15u);
             break;
         case EVT_ENCODER_CCW:
-            if (cur_ch > 1) cur_ch--;
+            if (af_gain > 0) af_gain--;
+            bk4829_write_reg(RX_CHIP, 0x48,
+                             0x8000u | ((uint16_t)af_gain << 4) | 15u);
             break;
         default:
             break;
@@ -961,6 +1005,9 @@ void rung5_display(void)
          * register matches this chip's exactly. Our init sequence never writes
          * it, so this shows whatever the reset default is. Read only: shown to
          * find out what is there before anything writes to it. */
+        i = str_put(buf, i, " af");
+        u32_str(af_gain, num);
+        i = str_put(buf, i, num);
         i = str_put(buf, i, " bw");
         u32_str(bk4829_read_reg(RX_CHIP, 0x43), num);
         i = str_put(buf, i, num);
