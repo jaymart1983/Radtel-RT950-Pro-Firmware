@@ -937,6 +937,29 @@ int main(void)
         dbg_reg("[AUD]   C0 REG47=0x", bk4829_read_reg(BK4829_CHIP0, 0x47));
         dbg_reg("[AUD]   C0 REG48=0x", bk4829_read_reg(BK4829_CHIP0, 0x48));
 
+        /*
+         * Put the AF path back into receive mode.
+         *
+         * The beep configuration above is a diagnostic: it proves the DAC
+         * reaches the speaker driver. It was never undone, and it runs AFTER
+         * app_init(), so it overwrote the receive configuration that rung 5 had
+         * just set and the chip stayed in beep mode for the entire session.
+         *
+         * That is why received audio was so quiet. The beep values are
+         * REG_48 = 0xB0A3, which is an AF gain of 10 out of 63 and a DAC gain
+         * of 3 out of 15. Receive wants 63 and 15. Reading the register back
+         * over the Bluetooth console is what found this: the firmware believed
+         * it had written 0x83FF and the chip was holding 0xB0A3.
+         *
+         * It also explains why turning the test knob appeared to raise the
+         * volume even though it starts at maximum. Any knob event rewrote
+         * REG_48 with the receive gain, temporarily undoing this.
+         */
+        bk4829_set_af_rx(BK4829_CHIP0);
+        bk4829_set_af_rx(BK4829_CHIP1);
+        dbg_reg("[AUD]   C0 REG48 restored=0x",
+                bk4829_read_reg(BK4829_CHIP0, 0x48));
+
         /* Audio path GPIOs: PE1 LOW=unmute, PB8 HIGH=amp,
          * PC12 HIGH=radio/BK4829 path (LOW=DAC beep path, V12 verified),
          * PE7 HIGH=RX/speaker mode (ACTIVE LOW relay), PE9 LOW=speaker (not BT).

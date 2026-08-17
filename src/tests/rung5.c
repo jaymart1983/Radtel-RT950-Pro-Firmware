@@ -494,7 +494,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SILENT", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 AFFIX", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -971,7 +971,21 @@ void rung5_display(void)
                 }
             }
 
-            dbg_puts("[RUNG5] chip0 rssi=");
+            /* Read the AF registers back from the chip rather than trusting what
+         * we believe we wrote. The knob reportedly raises the volume even
+         * though it starts at maximum, which can only mean the register does
+         * not hold what this code thinks it does. Reading settles it. */
+        dbg_puts("[AF] want=");
+        dbg_dec_u32(af_gain);
+        dbg_puts(" r48=");
+        dbg_hex32(bk4829_read_reg(RX_CHIP, 0x48));
+        dbg_puts(" r47=");
+        dbg_hex32(bk4829_read_reg(RX_CHIP, 0x47));
+        dbg_puts(" r43=");
+        dbg_hex32(bk4829_read_reg(RX_CHIP, 0x43));
+        dbg_newline();
+
+        dbg_puts("[RUNG5] chip0 rssi=");
             dbg_hex32(bk4829_read_reg(BK4829_CHIP0, 0x67));
             dbg_puts(" st=");
             dbg_hex32(bk4829_read_reg(BK4829_CHIP0, 0x0C));
