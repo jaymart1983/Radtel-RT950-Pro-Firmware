@@ -107,6 +107,20 @@ static uint32_t img_blocks;
 
 /* --- RAM-resident primitives ----------------------------------------- */
 
+/* Feed the independent watchdog.
+ *
+ * The updater runs with interrupts disabled for the whole transfer, so nothing
+ * else can feed it. Over the wire that went unnoticed: a 27 KB image takes
+ * about five seconds and fits inside the timeout. Over Bluetooth the module's
+ * UART runs at 9600, the same image takes nearly thirty seconds, and the
+ * watchdog fires part-way through -- the radio resets back into the
+ * application mid-transfer, which presents as the host getting no reply to a
+ * perfectly good command.
+ *
+ * Same register write main.c uses. Harmless if the watchdog was never started.
+ */
+#define UP_IWDG_FEED()  (*(volatile uint32_t *)0x40003000UL = 0x0000AAAAUL)
+
 /* The UART this transfer is using, captured before the flash is touched. */
 static USART_TypeDef *volatile up_uart = UART4;
 
@@ -122,6 +136,12 @@ RAMFUNC static int ram_getc(uint32_t timeout)
     while (timeout--) {
         if (up_uart->SR & (1UL << 5))      /* RXNE */
             return (int)(up_uart->DR & 0xFF);
+
+        /* Feed periodically while waiting. A 1 KB block at 9600 baud takes
+         * over a second to arrive, which is long enough for the watchdog on
+         * its own. */
+        if ((timeout & 0xFFFFUL) == 0UL)
+            UP_IWDG_FEED();
     }
     return -1;
 }
@@ -250,6 +270,7 @@ RAMFUNC void updater_run(void)
     up_uart->CR1 = (1UL << 13) | (1UL << 3) | (1UL << 2);   /* UE | TE | RE, no IRQ */
 
     for (;;) {
+        UP_IWDG_FEED();
         int c = ram_getc(60000000UL);             /* generous idle timeout */
         if (c < 0)
             break;                                /* host went away -- reset */
