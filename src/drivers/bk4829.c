@@ -938,6 +938,7 @@ void bk4829_set_squelch(uint8_t chip, uint8_t level)
  * channel still forces closed regardless of what the bit says.
  */
 #define BK4829_ST_CARRIER   (1u << 1)
+#define BK4829_ST_NOISE     (1u << 7)
 
 uint8_t bk4829_is_squelch_open(uint8_t chip)
 {
@@ -961,7 +962,22 @@ uint8_t bk4829_is_squelch_open(uint8_t chip)
      * Protection against the bit asserting on noise stays where it belongs, in
      * the gate: it abandons the hang when RSSI collapses, which acts on a
      * sustained drop rather than on any single sample. */
-    return (st & BK4829_ST_CARRIER) ? 1u : 0u;
+    /* Bit 1 alone is not a carrier detect. Logged at the noise floor with no
+     * transmitter present, the status register cycles through 0x280, 0x282 and
+     * 0x200, so bit 1 sets and clears freely on noise. An earlier reading of a
+     * small sample concluded bit 1 was sufficient; it is not, and the result was
+     * squelch opening constantly on static.
+     *
+     * Combining that capture with one taken while a carrier WAS present:
+     *
+     *     carrier      0x202            bit 1 set,   bit 7 CLEAR
+     *     no carrier   0x280 0x282 0x200   bit 7 set, or bit 1 clear
+     *
+     * Bit 7 behaves as a noise indicator, which is why it is set whenever there
+     * is no signal. A carrier is bit 1 set AND bit 7 clear, and 0x202 is the
+     * only combination observed with a real transmitter. */
+    return ((st & (BK4829_ST_CARRIER | BK4829_ST_NOISE)) == BK4829_ST_CARRIER)
+           ? 1u : 0u;
 }
 
 /* ========================================================================

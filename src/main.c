@@ -112,6 +112,31 @@ void hw_init(void)
                     GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_set_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN);
 
+    /*
+     * Silence the speaker FIRST, before the display, the DMA or anything else.
+     *
+     * This was previously done further down, after lcd_init(), and the burst of
+     * noise at power on was audible right before the screen flashes -- which is
+     * exactly the window between the radio powering up and the mute being
+     * applied. At reset these pins are floating inputs, so whatever the hardware
+     * does by default is what the speaker does, and it is evidently loud.
+     *
+     * Nothing above this point can make a sound, so this is the earliest useful
+     * position. The power latch has to stay first or the radio switches itself
+     * off.
+     *
+     * The amplifier rail is brought up here too, behind the mute, so its
+     * turn-on happens once and silently. NOTE: this radio's amplifier was quiet
+     * on power-up until it was being cycled, so the rail is set once and never
+     * touched again.
+     */
+    gpio_config_pin(SPK_MUTE_PORT, SPK_MUTE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_set_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);        /* PE1 HIGH = muted */
+    gpio_config_pin(PA_ENABLE_PORT, PA_ENABLE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
+    gpio_config_pin(AMP_EN_PORT, AMP_EN_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_set_pin(AMP_EN_PORT, AMP_EN_PIN);
+
     IWDG_FEED();
 
     /* DMA (must be before LCD and DAC) -------------------------------- */
@@ -365,21 +390,6 @@ void hw_init(void)
      */
     gpio_config_pin(SPK_MUTE_PORT, SPK_MUTE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_set_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);        /* PE1 HIGH = muted */
-    /* Power the amplifier UP here, while the mute above is already asserted.
-     *
-     * An amplifier makes a noise when it powers on, and the mute does not
-     * suppress that. Holding it unpowered through boot and switching it on
-     * later just moves the transient to a point where it is heard on its own,
-     * which is the burst shortly after startup. Bringing it up now, behind the
-     * mute, means it happens once, silently, before anything else is running.
-     *
-     * From here the amplifier stays powered and the gate owns only the mute.
-     * Two owners for the speaker was what produced the original startup noise. */
-    gpio_config_pin(PA_ENABLE_PORT, PA_ENABLE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
-    gpio_config_pin(AMP_EN_PORT, AMP_EN_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_set_pin(AMP_EN_PORT, AMP_EN_PIN);
-    dbg_puts("[DBG] speaker muted, amplifier powered behind the mute\n");
 
 
     /* Boot indicator: 3 backlight blinks. Blocking delays, since the scheduler

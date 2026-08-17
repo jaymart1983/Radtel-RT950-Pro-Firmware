@@ -102,6 +102,31 @@
  * hang is abandoned. Matches the driver's own squelch close level. */
 #define SQL_TAIL_RSSI 152u
 
+/*
+ * Squelch level: how strong a signal has to be before the audio opens.
+ *
+ * The status bits alone are not a squelch. Logged on a quiet channel they were
+ * behaving correctly -- 0x202 on every open, 0x280 or 0x282 on every close --
+ * but opening on signals reading 157 to 168 RSSI against a noise floor of 76 to
+ * 82. That is real RF, not a flapping bit: interference, intermod or a birdie.
+ * Correct detection of something you do not want to hear is still a squelch that
+ * will not sit still.
+ *
+ * Measured on this radio:
+ *
+ *     noise floor           76 - 82
+ *     unwanted openings    157 - 168
+ *     wanted transmitter   196 - 226
+ *
+ * 180 sits in the gap. The hang time covers the dips a real signal makes below
+ * it, which is the job hang exists for, so this only has to be right about
+ * whether a transmission is present at all rather than about every sample.
+ *
+ * This is a fixed level because the radio's own squelch setting is not wired up
+ * yet. The OEM stores one per channel and it should drive this instead.
+ */
+#define SQL_OPEN_RSSI 180u
+
 #define Y_BATT      196
 #define Y_BATT_BAR  (Y_BATT + 26)
 #define BATT_BAR_W  140
@@ -493,7 +518,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 AMPQUIET", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLLVL", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -621,7 +646,8 @@ void rung5_audio_gate(void)
     }
 
     uint16_t rssi = bk4829_read_rssi(RX_CHIP);
-    uint8_t  sql  = bk4829_is_squelch_open(RX_CHIP) ? 1u : 0u;
+    uint8_t  sql  = (bk4829_is_squelch_open(RX_CHIP)
+                     && rssi >= SQL_OPEN_RSSI) ? 1u : 0u;
 
     /* Log the gate's OWN samples at a transition. The display prints a
      * separate RSSI read 33 ms apart, which does not correspond to the value
