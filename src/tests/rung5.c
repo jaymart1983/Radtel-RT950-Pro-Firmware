@@ -99,35 +99,36 @@
 #define BATT_BAR_H  14
 
 /*
- * Battery scaling, and what is and is not known about it.
+ * Battery scaling.
  *
  * The ADC channel is settled: channel 1, not 0, established by scanning every
- * channel on a running radio with a charged pack fitted. Channel 0 read 55 mV,
- * which is not a battery by any scaling.
+ * channel on a running radio. Channel 0 read 55 mV, which is not a battery by
+ * any scaling.
  *
- * The conversion to volts is NOT calibrated. adc_read_battery() returns the
- * 12-bit reading shifted down to 8 bits, and the inherited formula multiplies
- * that by 48.2 mV. Working back from the one real measurement, a charged pack
- * read 153 counts, that formula gives 7.37 V while the divider ratio implied by
- * the pin voltage suggests nearer 7.9 V. One of those is wrong and a meter is
- * needed to say which.
+ * The range comes from the OEM's own thresholds, carried in power.c: 0x86, 0x8C,
+ * 0x92, 0x98, 0x9E, 0xA4, then 0xBB. The first six are evenly spaced six counts
+ * apart and the seventh sits well clear of them, which reads as a working range
+ * of 0x86 to 0xA4 with 0xBB being the level seen on charge rather than a full
+ * pack. Against the inherited voltage formula that range is 6.46 V to 7.90 V,
+ * which is a sensible resting span for a 2S lithium pack, and 0xBB works out at
+ * 9.01 V, which is above what such a pack reaches off charge.
  *
- * So the percentage is anchored to measurement rather than to the formula:
- * FULL is the charged pack reading actually observed, and EMPTY is scaled from
- * it by the ratio of a 2S lithium pack's empty and full voltages, which holds
- * through a resistive divider whatever its exact ratio. That gives a percentage
- * that is right at the top of the range and approximately right below it, which
- * is what "when do I charge" needs.
+ * An earlier version anchored full to 153 counts, taken from a pack recorded
+ * only as "charged". That was evidently part charged: it put a four hour old
+ * pack at 97 percent when the OEM range puts the same reading at 60. Anchoring
+ * to a single unlabelled sample was the mistake; the OEM's own range is the
+ * better authority and is what was asked for.
  *
- * The voltage is shown as well, marked approximate, because it is the number a
- * meter can be compared against to finish the calibration.
+ * The volts figure is still not calibrated against a meter, so it is shown
+ * marked approximate. The raw count is shown next to it precisely so that one
+ * meter reading can finish the job.
  *
- * Deliberately NOT using power_get_battery_level(). Its thresholds top out at
- * 0xBB, which a charged pack on the corrected channel never reaches, so every
- * reading would under report.
+ * Deliberately NOT using power_get_battery_level(): it returns one of eight
+ * coarse steps, and a percentage and a bar are what tell you when to charge.
  */
-#define BATT_RAW_FULL   153u        /* measured, charged 2S pack */
-#define BATT_RAW_EMPTY  109u        /* same divider at 6.0 V */
+#define BATT_RAW_EMPTY  0x86u       /* OEM lowest threshold, about 6.46 V */
+#define BATT_RAW_FULL   0xA4u       /* OEM highest working threshold, about 7.90 V */
+#define BATT_RAW_CHARGE 0xBBu       /* OEM outlier, about 9.01 V: on charge */
 
 /* Which BK4829 the receive path uses. Both chips answer their ID register, but
  * only chip 0 is driven here -- one variable at a time. */
@@ -536,8 +537,14 @@ static void battery_draw(void)
     buf[i++] = '.';
     u32_str((mv % 1000u) / 100u, num);
     i = str_put(buf, i, num);
-    i = str_put(buf, i, "V approx");
-    pad_to(buf, i, 22);
+    i = str_put(buf, i, "V ");
+    /* Raw count, so a meter reading can be matched to a number. */
+    u32_str(raw, num);
+    i = str_put(buf, i, "r");
+    i = str_put(buf, i, num);
+    if (raw >= BATT_RAW_CHARGE)
+        i = str_put(buf, i, " CHG");
+    pad_to(buf, i, 24);
     font_draw_string(FONT_MEDIUM, X_MARGIN, Y_BATT, buf, C_INFO, BG);
 
     /* Colour by how urgent charging is, not by taste: green while there is
