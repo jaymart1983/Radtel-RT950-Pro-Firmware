@@ -146,6 +146,24 @@
 #define SQL_CLOSE_RSSI 150u
 #define SQL_CLOSE_MS   200u
 
+/*
+ * Collapse level: close at once, without waiting out the debounce.
+ *
+ * The 200 ms close debounce above stops speech being cut off by modulation
+ * dips, but applied to a real unkey it holds the audio open into the noise
+ * floor for the same 200 ms, which is audible as a burst of static every time
+ * the far end stops talking.
+ *
+ * The two cases differ in depth, not only in duration. A dip inside speech
+ * falls to something like 150-170. An unkey collapses to the 76-82 noise floor.
+ * So a shallow drop still waits out the debounce, and a drop this deep is taken
+ * as the carrier having genuinely gone and closes immediately.
+ *
+ * 110 sits above the noise floor with margin and far below anything a real
+ * signal does while someone is still talking.
+ */
+#define SQL_DEAD_RSSI 110u
+
 #define Y_BATT      196
 #define Y_BATT_BAR  (Y_BATT + 26)
 #define BATT_BAR_W  140
@@ -541,7 +559,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLHYST", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLTAIL", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -695,6 +713,10 @@ void rung5_audio_gate(void)
         } else {
             open_run = 0;
         }
+    } else if (rssi < SQL_DEAD_RSSI) {
+        /* Collapsed to the noise floor: the carrier is gone, not dipping. */
+        sql_open  = 0;
+        close_run = 0;
     } else {
         if (rssi < SQL_CLOSE_RSSI) {
             if (++close_run >= (SQL_CLOSE_MS / TICK_AUDIO_MS)) {
