@@ -159,10 +159,13 @@
  * So a shallow drop still waits out the debounce, and a drop this deep is taken
  * as the carrier having genuinely gone and closes immediately.
  *
- * 110 sits above the noise floor with margin and far below anything a real
- * signal does while someone is still talking.
+ * 130 rather than 110. At 110 a faint tail was still audible, because the
+ * carrier has to decay through the whole span between the two before this
+ * triggers and the samples in between are noise played at full volume. Moving
+ * it up shortens that span. It stays well clear of the 76-82 floor, and above
+ * it only the shallow-dip path applies, which is protected by the debounce.
  */
-#define SQL_DEAD_RSSI 110u
+#define SQL_DEAD_RSSI 130u
 
 #define Y_BATT      196
 #define Y_BATT_BAR  (Y_BATT + 26)
@@ -559,7 +562,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLTAIL", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 TAIL2", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
