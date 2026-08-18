@@ -85,7 +85,7 @@ static uint8_t str_put(char *dst, uint8_t i, const char *src)
  * actually uses. Applied here as a hypothesis to test against the raw bytes,
  * not as an assumption.
  */
-static uint32_t bcd_le_to_hz(const uint8_t b[4])
+__attribute__((unused)) static uint32_t bcd_le_to_hz(const uint8_t b[4])
 {
     uint32_t f = 0;
     for (int i = 3; i >= 0; i--)
@@ -128,6 +128,7 @@ static void dump_config(void)
     {
         uint8_t rec[96];
         int rc = wl_read(&WL_VFOCFG, rec);
+        (void)rc;   /* consumed only by dbg_*, which compiles away in release */
 
         dbg_puts("[RUNG4] wl_read(VFOCFG) rc=");
         dbg_dec_i32(rc);
@@ -171,6 +172,7 @@ static void dump_config(void)
          * init and took the radio down silently before it printed anything. */
         uint8_t rec[FLASH_SYSCFG_RECORD_SIZE];
         int rc = wl_read(&WL_SYSCFG, rec);
+        (void)rc;   /* consumed only by dbg_*, which compiles away in release */
         dbg_puts("[RUNG4] wl_read(SYSCFG) rc=");
         dbg_dec_i32(rc);
         dbg_puts(" raw:");
@@ -206,7 +208,8 @@ static void find_freqs(void)
         { 0x04,0x06,0x02,0x06,0x05,0x00,0x00,0x00 },
     };
     static const uint8_t plen[9] = { 4,4,8, 4,4,8, 4,4,8 };
-    static const char *pname[9] = {
+    /* Referenced only by dbg_puts, so a release build sees it as unused. */
+    __attribute__((unused)) static const char *pname[9] = {
         "A-bcdMSB","A-bcdLSB","A-digits",
         "B-bcdMSB","B-bcdLSB","B-digits",
         "C-bcdMSB","C-bcdLSB","C-digits" };

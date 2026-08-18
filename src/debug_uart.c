@@ -137,7 +137,6 @@ void dbg_reg(const char *label, unsigned long val)
     dbg_newline();
 }
 
-#endif /* DEBUG_UART */
 
 /* ========================================================================
  *  dbg_dec_u32 / dbg_dec_i32 - decimal output.
@@ -177,3 +176,5 @@ void dbg_dec_i32(long v)
         dbg_dec_u32((unsigned long)v);
     }
 }
+
+#endif /* DEBUG_UART */

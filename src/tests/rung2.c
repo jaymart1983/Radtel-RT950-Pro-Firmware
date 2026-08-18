@@ -268,6 +268,8 @@ void rung2_init(void)
             font_draw_string(FONT_LARGE, X_MARGIN, Y_PERF,
                              "0123456789ABC", C_STAT, BG);
         uint32_t dt = get_tick() - t0;
+        (void)dt;   /* the debug macros compile away in a release build, which
+                     * is the only configuration where this looks unused */
 
         dbg_puts("[RUNG2] 50 x 13-char FONT_LARGE lines: ");
         dbg_dec_u32(dt);

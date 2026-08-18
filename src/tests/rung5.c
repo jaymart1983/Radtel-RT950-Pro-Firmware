@@ -536,7 +536,7 @@ static void tune_current(void)
     dbg_dec_u32(tuned_hz);
     dbg_puts(" name='");
     for (uint8_t k = 0; k < CHANNEL_NAME_LEN && ch.name[k]; k++) {
-        char c[2]; c[0] = ch.name[k]; c[1] = 0; dbg_puts(c);
+        char c[2]; c[0] = ch.name[k]; c[1] = 0; dbg_puts(c); (void)c;
     }
     dbg_puts("'\n");
 }
@@ -624,6 +624,7 @@ void rung5_init(void)
                     char c[2];
                     c[0] = (resp[k] >= 32 && resp[k] < 127) ? resp[k] : '.';
                     c[1] = 0;
+                    (void)c;
                     dbg_puts(c);
                 }
             } else {
@@ -1063,6 +1064,7 @@ void rung5_display(void)
                         uint32_t lo = top ? (256UL << (top - 1)) : 0UL;
                         uint32_t hi = (256UL << top) - 1UL;
                         uint32_t avg = bucket[top] ? bsum[top] / bucket[top] : 1UL;
+                        (void)avg; (void)lo; (void)hi;
 
                         dbg_puts(" peak=");
                         dbg_dec_u32(lo);
@@ -1097,7 +1099,7 @@ void rung5_display(void)
                 if (n) {
                     dbg_puts("[RUNG5] btraw:");
                     for (uint16_t k = 0; k < n && k < 48; k++) {
-                        int16_t c = uart_bt_rx_read();
+                        int16_t c = uart_bt_rx_read(); (void)c; (void)c;
                         if (c < 0) break;
                         dbg_puts(" ");
                         dbg_hex8((uint8_t)c);

@@ -43,6 +43,8 @@
 #include "app/vox.h"
 #include "app/scanner.h"
 #include "app/power.h"
+#include "app/rxgate.h"
+#include "app/backlight.h"
 #include "app/fm_radio.h"
 #include "app/channel.h"
 #include "app/menu.h"
@@ -1188,6 +1190,22 @@ static void ui_commit_channel(uint16_t ch_num)
 
 /* Not part of the rung 1 task set -- see src/tests/rung1.c. */
 #if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5)
+/*
+ * Backlight ageing, plus lighting the panel while a signal is present.
+ *
+ * Receive is a wake source here by request: with the screen lit through a
+ * transmission the inactivity timeout then runs from when the channel goes
+ * quiet, so it sleeps ten seconds after the traffic rather than part way
+ * through it.
+ */
+static void task_backlight(void)
+{
+    if (rxgate_is_open())
+        backlight_poke();
+
+    backlight_tick(TICK_DISPLAY_MS);
+}
+
 static void task_ui(void)
 {
     /* First consumer of the event queue.
@@ -1198,6 +1216,27 @@ static void task_ui(void)
      * pretending to work is worse than not having it. The history has them. */
     event_t ev;
     while (event_poll(&ev)) {
+        /* Any user input relights the panel and restarts the blanking timer.
+         * Driven off the event type rather than only the handled cases: a key
+         * this does not act on is still somebody touching the radio, and a
+         * panel that stays dark under keypresses reads as a broken radio. */
+        switch (ev.type) {
+        case EVT_KEY_PRESS:
+        case EVT_KEY_RELEASE:
+        case EVT_KEY_LONG_PRESS:
+        case EVT_ENCODER_CW:
+        case EVT_ENCODER_CCW:
+        case EVT_PTT_PRESS:
+        case EVT_PTT_RELEASE:
+        case EVT_SIDEKEY_PRESS:
+        case EVT_SIDEKEY_RELEASE:
+        case EVT_POWER_BUTTON:
+            backlight_poke();
+            break;
+        default:
+            break;
+        }
+
         switch (ev.type) {
         case EVT_ENCODER_CW:
         case EVT_ENCODER_CCW: {
@@ -1292,6 +1331,12 @@ static void app_init(void)
     dbg_puts("[DBG] audio_init...\n");
     audio_init();
     audio_power_on();
+
+    /* The receive gate owns the speaker from here. audio_power_on() plays the
+     * boot chime and leaves the path open; without this the full firmware sits
+     * on open squelch and hisses. */
+    rxgate_init();
+    backlight_init(BACKLIGHT_TIMEOUT_DEFAULT);
     IWDG_FEED();
 
     /* Auxiliary modules ---------------------------------------------- */
@@ -1345,6 +1390,12 @@ static void app_init(void)
     sched_register("dualwatch", radio_dual_watch_poll, TICK_DUALWATCH_MS);
     sched_register("battery",   power_poll,            TICK_BATTERY_MS);
     sched_register("audio",     audio_poll,            TICK_AUDIO_MS);
+    /* Squelch gating and the speaker mute. Without this the full firmware holds
+     * the speaker permanently open, which is audible as constant hiss: the
+     * receive behaviour proved in rung 5 lived in that test file and the real
+     * firmware never had it. */
+    sched_register("rxgate",    rxgate_poll,           TICK_AUDIO_MS);
+    sched_register("backlight", task_backlight,        TICK_DISPLAY_MS);
     sched_register("cps",       task_cps,              TICK_CPS_MS);
     sched_register("ui",        task_ui,               TICK_UI_MS);
 

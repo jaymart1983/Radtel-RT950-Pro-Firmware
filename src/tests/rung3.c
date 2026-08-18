@@ -195,7 +195,7 @@ static void draw_channel(void)
     dbg_dec_u32(cur_ch);
     dbg_puts(" name='");
     for (uint8_t k = 0; k < CHANNEL_NAME_LEN && ch.name[k]; k++) {
-        char c[2]; c[0] = ch.name[k]; c[1] = 0;
+        char c[2]; c[0] = ch.name[k]; c[1] = 0; (void)c;
         dbg_puts(c);
     }
     dbg_puts("' rx=");

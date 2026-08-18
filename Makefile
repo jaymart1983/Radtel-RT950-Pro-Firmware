@@ -49,6 +49,7 @@ SRCS = \
 	$(SRC_DIR)/app/dtmf.c \
 	$(SRC_DIR)/app/audio.c \
 	$(SRC_DIR)/app/backlight.c \
+	$(SRC_DIR)/app/rxgate.c \
 	$(SRC_DIR)/app/text_input.c \
 	$(SRC_DIR)/app/dtmf_contacts.c \
 	$(SRC_DIR)/app/zone_browser.c \
