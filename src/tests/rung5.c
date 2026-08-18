@@ -131,6 +131,21 @@
  * here is momentary; speech is not. */
 #define SQL_OPEN_MS 30u
 
+/*
+ * Closing threshold, and why it is well below the opening one.
+ *
+ * RSSI is not steady during a transmission -- it moves with the modulation. A
+ * single threshold means those dips fall back through it and the audio cuts out
+ * mid-sentence while somebody is still talking, which is exactly what happened
+ * with 180 alone.
+ *
+ * So opening and closing use different levels. It takes a strong, sustained
+ * signal to open, and then a genuine collapse to close. 150 is above the 76-82
+ * noise floor and well below the dips a real signal makes.
+ */
+#define SQL_CLOSE_RSSI 150u
+#define SQL_CLOSE_MS   200u
+
 #define Y_BATT      196
 #define Y_BATT_BAR  (Y_BATT + 26)
 #define BATT_BAR_W  140
@@ -180,6 +195,10 @@ static uint16_t drawn_rssi;
 
 /* Ticks of forced silence after startup, counted down by rung5_audio_gate(). */
 static uint16_t audio_startup_hold;
+
+/* The single squelch state, decided in rung5_audio_gate() and displayed by
+ * rung5_display(). Two independent evaluations disagreed visibly. */
+static uint8_t sql_open;
 #define AUDIO_STARTUP_MUTE_MS 1500u
 
 /*
@@ -522,7 +541,7 @@ void rung5_init(void)
     /* Titled for the Bluetooth flash so the screen itself proves which path
      * delivered the image. A transfer that reports success only shows the
      * bytes moved; this shows they were also written and booted. */
-    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLDEB", C_TITLE, BG);
+    font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "RUNG5 SQLHYST", C_TITLE, BG);
 #elif STATIC_TEST == 1
     font_draw_string(FONT_LARGE, X_MARGIN, Y_TITLE, "TEST1 RXOFF", C_TITLE, BG);
 #elif STATIC_TEST == 2
@@ -650,34 +669,44 @@ void rung5_audio_gate(void)
     }
 
     uint16_t rssi = bk4829_read_rssi(RX_CHIP);
-    uint8_t  raw  = (bk4829_is_squelch_open(RX_CHIP)
-                     && rssi >= SQL_OPEN_RSSI) ? 1u : 0u;
+    uint8_t  bits = bk4829_is_squelch_open(RX_CHIP) ? 1u : 0u;
 
     /*
-     * Require the open condition to persist before acting on it.
+     * One squelch decision, with hysteresis, owned here.
      *
-     * Raising the threshold alone did not settle the squelch: it went from 29
-     * idle openings in fifteen seconds to a handful, because some of the
-     * interference on this channel reaches the same strength as a weak signal.
-     * Discriminating those two by amplitude alone is not possible.
+     * Opening takes a strong signal held for a while. Closing takes a collapse
+     * held for a while. Using one threshold for both cut speech off every time
+     * the modulation dipped, and using no debounce let momentary interference
+     * through.
      *
-     * They differ in duration instead. Speech sustains for as long as somebody
-     * is talking; the openings seen here are momentary. So the level decides
-     * whether a sample counts, and this decides whether enough samples in a row
-     * counted.
-     *
-     * 30 ms at the audio task rate. Short enough to be inaudible at the start of
-     * a transmission, long enough that a brief burst never reaches the speaker.
+     * This is also the ONLY squelch state in this rung now. The display used to
+     * evaluate its own, unfiltered, so the screen said open while the gate kept
+     * the speaker shut -- two different answers to the same question, which is
+     * what "SQL open but no audio" was.
      */
-    static uint8_t open_run;
-    if (raw) {
-        if (open_run < (SQL_OPEN_MS / TICK_AUDIO_MS))
-            open_run++;
+    static uint8_t open_run, close_run;
+
+    if (!sql_open) {
+        if (bits && rssi >= SQL_OPEN_RSSI) {
+            if (++open_run >= (SQL_OPEN_MS / TICK_AUDIO_MS)) {
+                sql_open = 1;
+                open_run = 0;
+            }
+        } else {
+            open_run = 0;
+        }
     } else {
-        open_run = 0;
+        if (rssi < SQL_CLOSE_RSSI) {
+            if (++close_run >= (SQL_CLOSE_MS / TICK_AUDIO_MS)) {
+                sql_open  = 0;
+                close_run = 0;
+            }
+        } else {
+            close_run = 0;
+        }
     }
 
-    uint8_t sql = (open_run >= (SQL_OPEN_MS / TICK_AUDIO_MS)) ? 1u : 0u;
+    uint8_t sql = sql_open;
 
     /* Log the gate's OWN samples at a transition. The display prints a
      * separate RSSI read 33 ms apart, which does not correspond to the value
@@ -1103,7 +1132,7 @@ void rung5_display(void)
      * end was enabled -- before that it read closed because nothing was
      * reaching the receiver, not because the bit was faulty. */
     /* The chip's own squelch bit, which works now that the front end is on. */
-    uint8_t  sql  = bk4829_is_squelch_open(RX_CHIP) ? 1u : 0u;
+    uint8_t  sql  = sql_open;      /* the gate's decision, not a second opinion */
 
     if (rssi != drawn_rssi) {
         char buf[32], num[12];
