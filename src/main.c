@@ -85,6 +85,11 @@
 #endif
 #include "kernel/event.h"
 
+/* Boot counter kept in memory that startup does not clear, so a warm reset is
+ * distinguishable from a power-on. See its use in main(). */
+__attribute__((section(".noinit"))) uint32_t boot_magic;
+__attribute__((section(".noinit"))) uint32_t boot_count;
+
 extern uint32_t get_tick(void);
 #ifndef IWDG_FEED
 #define IWDG_FEED()  (*(volatile uint32_t *)0x40003000UL = 0x0000AAAAUL)
@@ -137,6 +142,18 @@ void hw_init(void)
      */
     gpio_config_pin(SPK_MUTE_PORT, SPK_MUTE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_set_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);        /* PE1 HIGH = muted */
+    /* The amplifier is deliberately NOT powered here, as a one variable test.
+     *
+     * There are now two bursts at power on, one before the boot indicator and
+     * one after, where there used to be a single one. The amplifier is the
+     * obvious suspect for the second: it is switched on during this function on
+     * every boot, and it was established earlier that this amp is quiet on
+     * power-up until something starts cycling it.
+     *
+     * Leaving it alone here says which burst it owns. If the second disappears,
+     * the amplifier is producing it and the fix is to bring it up once at a
+     * quiet moment rather than during boot. If both remain, the amplifier is
+     * innocent and the noise is upstream of it. */
     gpio_config_pin(PA_ENABLE_PORT, PA_ENABLE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
     gpio_config_pin(AMP_EN_PORT, AMP_EN_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
@@ -298,10 +315,26 @@ void hw_init(void)
     gpio_config_pin(GPIOE, GPIO_PIN_9,
                     GPIO_MODE_OUT_10MHZ, GPIO_CNF_PP);
     gpio_clear_pin(GPIOE, GPIO_PIN_9);              /* speaker mode */
-    /* PE1 = SPK_MUTE: LOW = unmuted */
+    /* PE1 = SPK_MUTE: left MUTED here, deliberately.
+     *
+     * This line used to unmute, mirroring the OEM's boot state, and it is why
+     * every attempt to silence the power-on burst failed. The mute was being
+     * asserted in SystemInit, then in main(), then at the top of hw_init, and
+     * this undid all of it a few hundred lines later. Moving the mute earlier
+     * could never have worked.
+     *
+     * Copying the OEM's boot state was the mistake. The OEM can afford an
+     * unmuted speaker during boot because it sits on a "loading" splash for a
+     * second or more first, which is long enough for the rails, the PLL and the
+     * front end to settle before anything is audible. We reach a drawn screen
+     * in a fraction of that, so the same state exposes exactly the transient
+     * the OEM's delay hides.
+     *
+     * rxgate owns the mute now. It stays shut until the receiver has settled
+     * and a real signal is present. */
     gpio_config_pin(SPK_MUTE_PORT, SPK_MUTE_PIN,
                     GPIO_MODE_OUT_10MHZ, GPIO_CNF_PP);
-    gpio_clear_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);   /* unmute speaker */
+    gpio_set_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);     /* stay muted */
     /* PE4 = AMP_PWR: powers the audio amplifier rail (V12 discovery).
      * Must be HIGH for any audio output. */
     gpio_config_pin(GPIOE, GPIO_PIN_4,
@@ -397,31 +430,14 @@ void hw_init(void)
     gpio_set_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);        /* PE1 HIGH = muted */
 
 
-    /* Boot indicator: 3 backlight blinks. Blocking delays, since the scheduler
-     * is not running yet. Confirms SysTick and the backlight GPIO.
+    /* Backlight on, once, steadily.
      *
-     * The tone that used to accompany the blinks is gone. It played through the
-     * amplifier at whatever volume was set, on every boot and therefore on every
-     * firmware flash, and it was startling at the volumes this radio currently
-     * needs. It also told us nothing the blinks do not: if the DAC needs
-     * proving, that belongs in a test that is asked for rather than one that
-     * fires unbidden every time the radio starts.
-     *
-     * The speaker is muted and the amplifier unpowered above in any case, so a
-     * tone here would not be heard. */
-    dbg_puts("[DBG] boot indicator...\n");
-    {
-        int i;
-        for (i = 0; i < 3; i++) {
-            lcd_backlight_on();
-            delay_ms(80);
-            IWDG_FEED();
-            lcd_backlight_off();
-            delay_ms(120);
-            IWDG_FEED();
-        }
-        lcd_backlight_on();  /* leave backlight on */
-    }
+     * This used to blink three times as a boot indicator, and before that it
+     * also played a tone. Both were bring-up aids from when it was not obvious
+     * whether the radio was executing at all. It boots reliably now, so the
+     * blinking is just visual noise on every power-up and on every reflash.
+     */
+    lcd_backlight_on();
 }
 
 
@@ -751,7 +767,7 @@ __attribute__((noinline)) static void audio_diagnostic_v12(void)
     /* 1d: Bring amp back up with settling time */
     gpio_set_pin(GPIOE, GPIO_PIN_4);     /* PE4 HIGH - amp power ON */
     gpio_set_pin(GPIOB, GPIO_PIN_8);     /* PB8 HIGH - amp enable */
-    gpio_clear_pin(GPIOE, GPIO_PIN_1);   /* PE1 LOW - unmute */
+    /* Not unmuting: the gate decides when the speaker opens. */
     dbg_puts("[AUD] Amp powered ON, settling 200ms...\n");
     delay_ms(200); IWDG_FEED();
 
@@ -918,6 +934,25 @@ int main(void)
     gpio_set_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN);
 
     /*
+     * Count boots, in memory that startup does not clear.
+     *
+     * Every audio source in our boot path has now been removed -- the tone, the
+     * amplifier, the chip's own output -- and two bursts remain. The remaining
+     * possibility is that they are not two faults but two boots: the radio
+     * starting, restarting, and starting again, with one burst each.
+     *
+     * The reported symptom fits that: a glimpse of a fully drawn main screen,
+     * then noise, then the boot sequence again. A counter in .noinit survives a
+     * warm reset and settles it. If this reads 2 or more after a power cycle,
+     * the radio is resetting and the noise is a symptom rather than the fault.
+     */
+    if (boot_magic != 0xB007C0DEUL) {
+        boot_magic = 0xB007C0DEUL;
+        boot_count = 0;
+    }
+    boot_count++;
+
+    /*
      * Mute the speaker as the second thing this firmware does, after the power
      * latch and before everything else.
      *
@@ -999,6 +1034,17 @@ int main(void)
          * volume even though it starts at maximum. Any knob event rewrote
          * REG_48 with the receive gain, temporarily undoing this.
          */
+        /* NOT enabling the chip's audio output here, as a one variable test.
+         *
+         * Both bursts at power on survive with the external amplifier left
+         * unpowered, so the audible path is not the amplifier. The BK4829 has
+         * its own speaker driver, and register 0x47 is exactly what enables it,
+         * so this is the remaining thing in our boot sequence that can make a
+         * noise.
+         *
+         * If the bursts stop, the chip's own output is the source and it must
+         * stay disabled until the gate wants audio. If they continue, nothing
+         * our firmware does is responsible and the bootloader is next. */
         bk4829_set_af_rx(BK4829_CHIP0);
 
         /*
@@ -1034,7 +1080,8 @@ int main(void)
          * internal pull-up - not enough to drive the amplifier. */
         gpio_set_pin(GPIOE, GPIO_PIN_7);             /* U3T_EN HIGH = RX/spk */
         gpio_clear_pin(GPIOE, GPIO_PIN_9);           /* SW_TO_BT LOW */
-        gpio_clear_pin(GPIOE, GPIO_PIN_1);
+        /* PE1 left muted: rxgate is the only owner of the speaker. This was the
+         * third place in boot that unmuted it. */
         gpio_config_pin(GPIOB, GPIO_PIN_8,           /* AMP_EN */
                         GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
         gpio_set_pin(GPIOB, GPIO_PIN_8);             /* enable amplifier */

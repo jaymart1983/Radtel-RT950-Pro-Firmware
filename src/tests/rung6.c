@@ -101,6 +101,11 @@ static uint8_t  drawn_batt = 0xFF;
 static uint16_t drawn_bar = 0xFFFF;
 static uint8_t  last_key = 0xFF, drawn_key = 0xFE;
 
+/* Boots since power was applied. 1 means a clean single start; 2 or more means
+ * the radio restarted, which would make the repeated noise a symptom of the
+ * reset rather than an audio fault. */
+extern uint32_t boot_count;
+
 /* ---- small formatters (rung 5's, kept local rather than shared) ---- */
 
 static void u32_str(uint32_t v, char *out)
@@ -459,6 +464,16 @@ void rung6_display(void)
         draw_channel_header();
         tune_current();
         drawn_ch = cur_ch;
+    }
+
+    {
+        static uint16_t t;
+        if (++t >= (3000u / TICK_DISPLAY_MS)) {
+            t = 0;
+            dbg_puts("[BOOT] count=");
+            dbg_dec_u32(boot_count);
+            dbg_newline();
+        }
     }
 
     draw_signal(rxgate_rssi());

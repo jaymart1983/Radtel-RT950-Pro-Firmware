@@ -132,8 +132,21 @@ SECTIONS
         __bss_end__ = _ebss;
     } > SRAM
 
+    /* Survives a warm reset: not cleared by startup, not loaded from flash.
+     *
+     * Needed to tell one boot with two faults apart from two boots. Anything in
+     * .bss is zeroed before main() runs, so a counter kept there can never show
+     * that the radio restarted. */
+    .noinit (NOLOAD) :
+    {
+        . = ALIGN(4);
+        *(.noinit)
+        *(.noinit*)
+        . = ALIGN(4);
+    } > SRAM
+
     /* Heap extends from end of BSS to bottom of stack region */
-    _heap_start = _ebss;
+    _heap_start = .;
     _heap_end   = _estack - 0x400;   /* leave 1K guard below stack */
 
     /DISCARD/ :
