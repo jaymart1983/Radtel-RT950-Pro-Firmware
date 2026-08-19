@@ -35,7 +35,7 @@
 
 #define RXGATE_TICK_MS      5u      /* must match the registered task rate */
 
-#define RXGATE_OPEN_RSSI  180u      /* above the interference at 157-168 */
+#define RXGATE_OPEN_RSSI  180u      /* default; see rxgate_set_open_level() */
 #define RXGATE_OPEN_MS     30u      /* long enough to reject a burst */
 #define RXGATE_CLOSE_RSSI 150u      /* below the dips inside real speech */
 #define RXGATE_CLOSE_MS   200u
@@ -52,6 +52,7 @@
  */
 #define RXGATE_STARTUP_MS 1500u
 
+static uint16_t open_level = RXGATE_OPEN_RSSI;
 static uint16_t startup_hold;
 static uint8_t  seen_closed;
 static uint8_t  sql_open;
@@ -90,7 +91,7 @@ void rxgate_poll(void)
     static uint8_t open_run, close_run;
 
     if (!sql_open) {
-        if (bits && rssi >= RXGATE_OPEN_RSSI) {
+        if (bits && rssi >= open_level) {
             if (++open_run >= (RXGATE_OPEN_MS / RXGATE_TICK_MS)) {
                 sql_open = 1;
                 open_run = 0;
@@ -124,4 +125,9 @@ uint8_t rxgate_is_open(void)
 uint16_t rxgate_rssi(void)
 {
     return last_rssi;
+}
+
+void rxgate_set_open_level(uint16_t rssi)
+{
+    open_level = rssi;
 }

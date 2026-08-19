@@ -44,4 +44,13 @@ uint8_t rxgate_is_open(void);
 /* Last RSSI sampled by the gate, for display. */
 uint16_t rxgate_rssi(void);
 
+/*
+ * Set the RSSI a signal must reach before the audio opens.
+ *
+ * This is the squelch level. Measured on this radio the noise floor sits at
+ * 76-82, interference and birdies at 157-168, and a real transmitter at
+ * 196-226, so anything below about 170 will not sit still on a quiet channel.
+ */
+void rxgate_set_open_level(uint16_t rssi);
+
 #endif /* APP_RXGATE_H */

@@ -1,0 +1,443 @@
+/*
+ * rung6.c - Operating screen and settings menu.
+ *
+ * WHAT THIS RUNG ADDS
+ *
+ * A radio you can actually drive: a readable status screen, and a menu whose
+ * settings take effect the moment they change.
+ *
+ * WHAT IT DELIBERATELY LEAVES OUT
+ *
+ * The legacy application layer. display.c, menu.c and everything hanging off
+ * them compile but have never executed on hardware, and enabling them produced
+ * a garbled, flickering screen both times it was tried. This is built only on
+ * what the ladder has proven: font rendering, the channel store, the BK4829
+ * receive path, rxgate, the backlight module and the battery ADC.
+ *
+ * NAVIGATION, AND WHY IT IS DRIVEN BY THE KNOB
+ *
+ * The keypad header describes a phone-style matrix, KEY_1 through KEY_D_BAND,
+ * but this radio has a D-pad and an OK key. Which physical button produces
+ * which code is therefore not known, and guessing it would waste a flash.
+ *
+ * So the knob drives everything, since the encoder is proven and unambiguous,
+ * and every key press is displayed with its code. Using the radio for a minute
+ * produces the key map as a side effect, and the next rung can wire the D-pad
+ * properly instead of assuming.
+ *
+ *   knob            change channel, or move through the menu
+ *   any key         enter the menu, then step the selected setting
+ *   no input 10 s   leave the menu
+ *
+ * Leaving on a timeout rather than a back key is also deliberate: it needs no
+ * key map to work.
+ */
+
+#include "tests/rung6.h"
+
+#include "drivers/lcd.h"
+#include "drivers/bk4829.h"
+#include "kernel/event.h"
+#include "kernel/scheduler.h"
+#include "app/font.h"
+#include "app/channel.h"
+#include "app/audio.h"
+#include "app/backlight.h"
+#include "app/rxgate.h"
+#include "app/power.h"
+#include "drivers/gpio.h"
+#include "rt950_pinmap.h"
+#include "debug_uart.h"
+
+#include <stdint.h>
+
+#define BG        0x0000
+#define C_TITLE   0xFFE0
+#define C_NAME    0xFFFF
+#define C_FREQ    0x07FF
+#define C_OPEN    0x07E0
+#define C_SHUT    0xF800
+#define C_INFO    0x07FF
+#define C_SEL     0xFFE0
+#define C_DIM     0x8410
+
+#define X_M       4
+#define Y_CHAN    4
+#define Y_NAME    34
+#define Y_FREQ    64
+#define Y_SIG     104
+#define Y_BAR     126
+#define Y_STATE   150
+#define Y_BATT    180
+#define Y_KEY     206
+#define Y_MENU    34
+#define BAR_W     150
+#define BAR_H     14
+
+#define MENU_IDLE_MS  10000u
+
+/* ---- settings, applied live ---- */
+
+typedef struct {
+    uint8_t squelch;        /* 1-9, maps onto the rxgate open level */
+    uint8_t backlight_idx;  /* index into backlight_secs[] */
+    uint8_t wide;           /* 0 narrow, 1 wide */
+} settings_t;
+
+static const uint16_t backlight_secs[] = { 5, 10, 30, 60, 0 };
+#define BACKLIGHT_CHOICES (sizeof(backlight_secs)/sizeof(backlight_secs[0]))
+
+static settings_t cfg = { .squelch = 5, .backlight_idx = 1, .wide = 0 };
+
+enum { M_SQUELCH = 0, M_BACKLIGHT, M_BANDWIDTH, M_EXIT, M_COUNT };
+
+static uint8_t  in_menu;
+static uint8_t  menu_sel;
+static uint16_t menu_idle;
+
+static uint16_t cur_ch = 1, drawn_ch;
+static uint32_t tuned_hz;
+static uint8_t  drawn_sql = 0xFF;
+static uint8_t  drawn_batt = 0xFF;
+static uint16_t drawn_bar = 0xFFFF;
+static uint8_t  last_key = 0xFF, drawn_key = 0xFE;
+
+/* ---- small formatters (rung 5's, kept local rather than shared) ---- */
+
+static void u32_str(uint32_t v, char *out)
+{
+    char tmp[11];
+    uint8_t n = 0;
+    if (v == 0) tmp[n++] = '0';
+    while (v) { tmp[n++] = (char)('0' + (v % 10)); v /= 10; }
+    uint8_t i = 0;
+    while (n) out[i++] = tmp[--n];
+    out[i] = '\0';
+}
+
+static uint8_t str_put(char *d, uint8_t i, const char *s)
+{
+    while (*s) d[i++] = *s++;
+    return i;
+}
+
+static uint8_t pad_to(char *d, uint8_t i, uint8_t w)
+{
+    while (i < w) d[i++] = ' ';
+    d[i] = '\0';
+    return i;
+}
+
+static void freq_str(uint32_t hz, char *out)
+{
+    uint32_t mhz = hz / 1000000UL, frac = (hz % 1000000UL) / 10UL;
+    char a[12], b[12];
+    u32_str(mhz, a); u32_str(frac, b);
+    uint8_t i = str_put(out, 0, a);
+    out[i++] = '.';
+    uint8_t bl = 0; while (b[bl]) bl++;
+    for (uint8_t k = bl; k < 5; k++) out[i++] = '0';
+    i = str_put(out, i, b);
+    out[i] = '\0';
+}
+
+/* ---- applying settings to the hardware ---- */
+
+static void apply_settings(void)
+{
+    /* Squelch 1-9 spread across the measured usable span. The noise floor sits
+     * at 76-82 and a real signal at 196-226, so a level of 1 must still clear
+     * the interference seen at 157-168 or the radio will not sit still. */
+    rxgate_set_open_level((uint16_t)(165u + (uint16_t)cfg.squelch * 5u));
+
+    backlight_set_timeout((uint32_t)backlight_secs[cfg.backlight_idx] * 1000u);
+
+    bk4829_set_bandwidth(BK4829_CHIP0, cfg.wide);
+}
+
+static void tune_current(void)
+{
+    channel_t ch;
+    char buf[40], num[16];
+
+    if (channel_load((uint16_t)(cur_ch - 1), &ch) != 0) {
+        tuned_hz = 0;
+        pad_to(buf, str_put(buf, 0, "EMPTY"), 14);
+        font_draw_string(FONT_LARGE, X_M, Y_NAME, buf, C_SHUT, BG);
+        pad_to(buf, 0, 14);
+        font_draw_string_prop(FONT_LARGE, X_M, Y_FREQ, buf, C_FREQ, BG);
+        bk4829_standby(BK4829_CHIP0);
+        return;
+    }
+
+    tuned_hz  = ch.rx_freq_hz;
+    cfg.wide  = ch.bandwidth;
+
+    uint8_t i = 0;
+    for (uint8_t k = 0; k < CHANNEL_NAME_LEN && ch.name[k]; k++) buf[i++] = ch.name[k];
+    pad_to(buf, i, 14);
+    font_draw_string(FONT_LARGE, X_M, Y_NAME, buf, C_NAME, BG);
+
+    freq_str(tuned_hz, num);
+    i = str_put(buf, 0, num);
+    pad_to(buf, i, 14);
+    font_draw_string_prop(FONT_LARGE, X_M, Y_FREQ, buf, C_FREQ, BG);
+
+    bk4829_set_frequency(BK4829_CHIP0, tuned_hz);
+    apply_settings();
+}
+
+/* ---- drawing ---- */
+
+static void draw_channel_header(void)
+{
+    char buf[32], num[12];
+    uint8_t i = str_put(buf, 0, "CH ");
+    u32_str(cur_ch, num);
+    i = str_put(buf, i, num);
+    pad_to(buf, i, 10);
+    font_draw_string(FONT_LARGE, X_M, Y_CHAN, buf, C_TITLE, BG);
+}
+
+static void draw_signal(uint16_t rssi)
+{
+    /* Bar spans the measured range rather than 0-255, so it uses its whole
+     * width over signals this radio actually sees. */
+    uint16_t lo = 76, hi = 226;
+    uint16_t v = (rssi < lo) ? lo : ((rssi > hi) ? hi : rssi);
+    uint16_t fill = (uint16_t)(((uint32_t)(v - lo) * BAR_W) / (hi - lo));
+
+    if (fill == drawn_bar)
+        return;
+    drawn_bar = fill;
+
+    if (fill)
+        lcd_fill_rect(X_M, Y_BAR, fill, BAR_H, C_FREQ);
+    if (fill < BAR_W)
+        lcd_fill_rect(X_M + fill, Y_BAR, (uint16_t)(BAR_W - fill), BAR_H, 0x2104);
+
+    char buf[32], num[12];
+    uint8_t i = str_put(buf, 0, "S ");
+    u32_str(rssi, num);
+    i = str_put(buf, i, num);
+    pad_to(buf, i, 12);
+    font_draw_string(FONT_MEDIUM, X_M, Y_SIG, buf, C_INFO, BG);
+}
+
+static void draw_state(uint8_t sql)
+{
+    if (sql == drawn_sql)
+        return;
+    drawn_sql = sql;
+
+    char buf[32];
+    pad_to(buf, str_put(buf, 0, sql ? "RX  SQL OPEN" : "    SQL shut"), 20);
+    font_draw_string(FONT_MEDIUM, X_M, Y_STATE, buf, sql ? C_OPEN : C_DIM, BG);
+}
+
+static void draw_battery(void)
+{
+    uint8_t raw = power_read_battery_raw();
+    uint8_t pct = (raw <= 0x86) ? 0
+                : (raw >= 0xA4) ? 100
+                : (uint8_t)(((uint32_t)(raw - 0x86) * 100u) / (0xA4 - 0x86));
+
+    if (pct == drawn_batt)
+        return;
+    drawn_batt = pct;
+
+    uint16_t mv = power_get_battery_mv();
+    char buf[40], num[12];
+    uint8_t i = str_put(buf, 0, "BATT ");
+    u32_str(pct, num);
+    i = str_put(buf, i, num);
+    i = str_put(buf, i, "%  ");
+    u32_str(mv / 1000u, num);
+    i = str_put(buf, i, num);
+    buf[i++] = '.';
+    u32_str((mv % 1000u) / 100u, num);
+    i = str_put(buf, i, num);
+    i = str_put(buf, i, "V");
+    pad_to(buf, i, 20);
+    font_draw_string(FONT_MEDIUM, X_M, Y_BATT, buf, C_INFO, BG);
+}
+
+static void draw_key_hint(void)
+{
+    if (last_key == drawn_key)
+        return;
+    drawn_key = last_key;
+
+    char buf[32], num[12];
+    uint8_t i;
+    if (last_key == 0xFF) {
+        i = str_put(buf, 0, "key: none");
+    } else {
+        i = str_put(buf, 0, "key: ");
+        u32_str(last_key, num);
+        i = str_put(buf, i, num);
+    }
+    pad_to(buf, i, 18);
+    font_draw_string(FONT_MEDIUM, X_M, Y_KEY, buf, C_DIM, BG);
+}
+
+static void draw_menu(void)
+{
+    static const char *names[M_COUNT] = { "Squelch", "Light", "Bandwidth", "Exit" };
+    char buf[40], num[12];
+
+    for (uint8_t k = 0; k < M_COUNT; k++) {
+        uint8_t i = str_put(buf, 0, (k == menu_sel) ? ">" : " ");
+        i = str_put(buf, i, names[k]);
+        while (i < 12) buf[i++] = ' ';
+
+        switch (k) {
+        case M_SQUELCH:
+            u32_str(cfg.squelch, num);
+            i = str_put(buf, i, num);
+            break;
+        case M_BACKLIGHT:
+            if (backlight_secs[cfg.backlight_idx] == 0) {
+                i = str_put(buf, i, "always");
+            } else {
+                u32_str(backlight_secs[cfg.backlight_idx], num);
+                i = str_put(buf, i, num);
+                i = str_put(buf, i, "s");
+            }
+            break;
+        case M_BANDWIDTH:
+            i = str_put(buf, i, cfg.wide ? "wide" : "narrow");
+            break;
+        default:
+            break;
+        }
+        pad_to(buf, i, 22);
+        font_draw_string(FONT_MEDIUM, X_M, (uint16_t)(Y_MENU + k * 22),
+                         buf, (k == menu_sel) ? C_SEL : C_INFO, BG);
+    }
+}
+
+static void repaint(void)
+{
+    lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, BG);
+    drawn_ch = 0xFFFF; drawn_sql = 0xFF; drawn_batt = 0xFF;
+    drawn_bar = 0xFFFF; drawn_key = 0xFE;
+
+    if (in_menu) {
+        font_draw_string(FONT_LARGE, X_M, Y_CHAN, "MENU      ", C_TITLE, BG);
+        draw_menu();
+    } else {
+        draw_channel_header();
+        tune_current();
+    }
+}
+
+/* ---- menu actions ---- */
+
+static void menu_step_value(void)
+{
+    switch (menu_sel) {
+    case M_SQUELCH:
+        cfg.squelch = (uint8_t)((cfg.squelch % 9u) + 1u);
+        break;
+    case M_BACKLIGHT:
+        cfg.backlight_idx =
+            (uint8_t)((cfg.backlight_idx + 1u) % BACKLIGHT_CHOICES);
+        break;
+    case M_BANDWIDTH:
+        cfg.wide = (uint8_t)(!cfg.wide);
+        break;
+    case M_EXIT:
+        in_menu = 0;
+        repaint();
+        return;
+    default:
+        break;
+    }
+    apply_settings();
+    draw_menu();
+}
+
+void rung6_init(void)
+{
+    in_menu = 0;
+    menu_sel = 0;
+    menu_idle = 0;
+
+    channel_init();
+    backlight_init((uint32_t)backlight_secs[cfg.backlight_idx] * 1000u);
+    rxgate_init();
+
+    repaint();
+
+    dbg_puts("[RUNG6] operating screen ready\n");
+}
+
+void rung6_display(void)
+{
+    event_t ev;
+    while (event_poll(&ev)) {
+        switch (ev.type) {
+        case EVT_KEY_PRESS:
+        case EVT_KEY_LONG_PRESS:
+        case EVT_SIDEKEY_PRESS:
+            backlight_poke();
+            last_key = (uint8_t)ev.param;
+            dbg_puts("[RUNG6] key=");
+            dbg_dec_u32(ev.param);
+            dbg_newline();
+            if (!in_menu) {
+                in_menu   = 1;
+                menu_sel  = 0;
+                menu_idle = 0;
+                repaint();
+            } else {
+                menu_idle = 0;
+                menu_step_value();
+            }
+            break;
+
+        case EVT_ENCODER_CW:
+        case EVT_ENCODER_CCW: {
+            backlight_poke();
+            int8_t dir = (ev.type == EVT_ENCODER_CW) ? +1 : -1;
+            if (in_menu) {
+                menu_idle = 0;
+                menu_sel = (uint8_t)((menu_sel + M_COUNT + dir) % M_COUNT);
+                draw_menu();
+            } else {
+                if (dir > 0 && cur_ch < CHANNEL_COUNT) cur_ch++;
+                if (dir < 0 && cur_ch > 1)             cur_ch--;
+            }
+            break;
+        }
+
+        default:
+            backlight_poke();
+            break;
+        }
+    }
+
+    if (in_menu) {
+        /* Leave on inactivity rather than on a back key, because the key map is
+         * not known yet and a timeout needs no map. */
+        if (++menu_idle >= (MENU_IDLE_MS / TICK_DISPLAY_MS)) {
+            in_menu = 0;
+            repaint();
+        }
+        backlight_tick(TICK_DISPLAY_MS);
+        return;
+    }
+
+    if (cur_ch != drawn_ch) {
+        draw_channel_header();
+        tune_current();
+        drawn_ch = cur_ch;
+    }
+
+    draw_signal(rxgate_rssi());
+    draw_state(rxgate_is_open());
+    draw_battery();
+    draw_key_hint();
+    backlight_tick(TICK_DISPLAY_MS);
+}
