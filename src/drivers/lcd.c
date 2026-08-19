@@ -527,6 +527,16 @@ void lcd_init(void)
      */
     lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);
 
-    /* Turn on backlight */
-    lcd_backlight_on();
+    /*
+     * The backlight is deliberately NOT switched on here.
+     *
+     * There is no clear command on this controller -- clearing means writing
+     * pixels -- so the only way to guarantee nothing stale is ever seen is to
+     * keep the panel dark until something has been drawn on it. Lighting it at
+     * the end of init shows whatever the controller happens to be holding,
+     * which across a power cycle is the previous session's screen.
+     *
+     * Whoever draws first turns it on: splash_show() after it has painted, and
+     * backlight_init() for builds that show no splash.
+     */
 }

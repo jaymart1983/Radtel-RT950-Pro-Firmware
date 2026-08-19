@@ -359,11 +359,14 @@ void hw_init(void)
     dbg_puts("[DBG] lcd_init...\n");
     lcd_init();
     IWDG_FEED();
-    dbg_puts("[DBG] lcd_backlight...\n");
-    /* LCD backlight on ----------------------------------------------- */
+    /* Backlight pin configured, but left OFF.
+     *
+     * Turning it on here lights the panel before anything has been drawn, so
+     * the controller's retained frame -- the previous session's screen -- is
+     * visible for an instant. The splash turns it on once it has painted. */
     gpio_config_pin(LCD_BL_PORT, LCD_BL_PIN,
                     GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_set_pin(LCD_BL_PORT, LCD_BL_PIN);
+    gpio_clear_pin(LCD_BL_PORT, LCD_BL_PIN);
 
     /* The blue screen fill that used to be here is gone.
      *
@@ -443,14 +446,19 @@ void hw_init(void)
     gpio_set_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);        /* PE1 HIGH = muted */
 
 
-    /* Backlight on, once, steadily.
+    /*
+     * No boot indicator, and no backlight, on purpose.
      *
-     * This used to blink three times as a boot indicator, and before that it
-     * also played a tone. Both were bring-up aids from when it was not obvious
-     * whether the radio was executing at all. It boots reliably now, so the
-     * blinking is just visual noise on every power-up and on every reflash.
+     * This used to blink the backlight three times and, before that, play a
+     * tone. Both were bring-up aids from when it was not obvious the radio was
+     * executing at all, and both are now just noise on every power-up.
+     *
+     * More importantly the panel must stay dark until something has been drawn.
+     * There is no clear command on this controller, so the only guarantee that
+     * a stale frame is never seen is to light it after painting rather than
+     * before. splash_show() does that; builds with no splash light it in
+     * backlight_init().
      */
-    lcd_backlight_on();
 }
 
 

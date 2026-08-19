@@ -144,6 +144,10 @@ void splash_show_with_delay(uint16_t ms)
 
     splash_caption();
 
+    /* Painted: now it is safe to light the panel. Nothing stale can be seen,
+     * because the first thing the backlight ever reveals is this image. */
+    lcd_backlight_on();
+
     /* Hold splash on screen for the requested duration */
     uint16_t hold = (ms == 0) ? SPLASH_DEFAULT_DELAY_MS : ms;
     delay_ms(hold);

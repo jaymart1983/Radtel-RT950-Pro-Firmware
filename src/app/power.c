@@ -18,7 +18,6 @@
  */
 
 #include "app/power.h"
-#include "app/splash.h"
 #include "app/audio.h"
 #include "app/settings.h"
 #include "kernel/event.h"
@@ -354,25 +353,6 @@ void power_button_poll(void)
 void power_off(void)
 {
     dbg_puts("[PWR] shutdown sequence\n");
-
-    /*
-     * Leave the boot image on the panel on the way out.
-     *
-     * The controller keeps its frame across power-off, so whatever was last
-     * drawn is what appears for an instant the next time the backlight comes
-     * on, before the firmware paints anything. That is why the previous
-     * session's operating screen flashes up at boot.
-     *
-     * Repainting the splash here makes that retained frame the boot image, so
-     * the flash of stale content becomes the picture you wanted to see anyway.
-     * Cheaper and more robust than trying to clear the panel at exactly the
-     * right moment during startup, which is a race against the backlight.
-     *
-     * Done before interrupts are disabled: this streams from SPI flash and
-     * should not run with the system half torn down. The zero argument means do
-     * not hold afterwards -- the radio is going away and nobody is watching.
-     */
-    splash_show_with_delay(1);
 
     __disable_irq();
 
