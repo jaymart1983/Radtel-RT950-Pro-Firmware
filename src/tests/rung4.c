@@ -126,7 +126,11 @@ static void dump_config(void)
      *
      * The payload is 3 x 32 = 96 bytes (VFO A, B, C) plus 2 trailing bytes. */
     {
-        uint8_t rec[96];
+        /* 98, not 96. WL_VFOCFG.record_size is the slot stride and wl_read
+         * writes a whole record, so a 96 byte buffer overflows the stack by
+         * two. This exact mistake, with a different record, once silenced the
+         * radio; sizing from the record definition is what stops it recurring. */
+        uint8_t rec[WL_VFOCFG_RECORD_BYTES];
         int rc = wl_read(&WL_VFOCFG, rec);
         (void)rc;   /* consumed only by dbg_*, which compiles away in release */
 

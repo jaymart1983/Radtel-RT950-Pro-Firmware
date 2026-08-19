@@ -13,6 +13,19 @@
 
 #include <stdint.h>
 
+/*
+ * Buffer size a wl_read() caller must provide for each region.
+ *
+ * wl_read() writes a whole record and takes no length, so an undersized buffer
+ * is a silent stack overflow. That has now happened twice in this project: once
+ * with a 64 byte buffer for the 0x80 byte system config, which silenced the
+ * radio, and once with 96 for this 98 byte VFO record, which hung it after the
+ * first screen drew.
+ *
+ * Sizing from a literal is the trap. Use these.
+ */
+#define WL_VFOCFG_RECORD_BYTES   98u
+
 /* Wear-leveling sector descriptor */
 typedef struct {
     uint32_t flash_addr;        /* Base address of WL sector in SPI flash */

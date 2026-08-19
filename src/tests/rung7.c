@@ -97,7 +97,10 @@ static uint32_t vfo_hz[3];
 
 static void vfo_load_all(void)
 {
-    uint8_t rec[96];
+    /* 98, not 96: wl_read writes a whole record and WL_VFOCFG.record_size is
+     * 98. A 96 byte buffer overflows the stack by two bytes, which is enough to
+     * hang the radio after the first screen is drawn. */
+    uint8_t rec[WL_VFOCFG_RECORD_BYTES];
 
     if (wl_read(&WL_VFOCFG, rec) != 0) {
         /* Nothing readable: leave them at zero and show EMPTY rather than
