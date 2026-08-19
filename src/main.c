@@ -711,13 +711,22 @@ static void task_gps(void)
 }
 #endif /* !RUNG1..RUNG5 */
 
-/* Not part of the rung 1 task set -- see src/tests/rung1.c. */
-#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7)
+/*
+ * Programming, and available from rung 7 onward.
+ *
+ * Excluded from the earlier rungs on purpose: each proves one layer and CPS is
+ * not part of any of them. Rung 7 is the first build that is a usable radio, and
+ * a radio you cannot program is not usable -- the channel table, the settings
+ * and the boot splash all live on the SPI flash and CPS is the only thing that
+ * writes there.
+ */
+#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && \
+    !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6)
 static void task_cps(void)
 {
     cps_poll();
 }
-#endif /* !RUNG1..RUNG5 */
+#endif
 
 /* ========================================================================
  *  audio_diagnostic_v12 - Isolated in own stack frame to prevent
@@ -1362,6 +1371,10 @@ static void app_init(void)
 #else
     sched_register("rung7",   rung7_display,     TICK_DISPLAY_MS);
     sched_register("rxgate",  rxgate_poll,       TICK_AUDIO_MS);
+    /* Programming, over the cable or over Bluetooth. Without this the radio
+     * cannot be programmed at all in a rung build, which is how the splash and
+     * the channel table would otherwise stay unreachable wirelessly. */
+    sched_register("cps",     task_cps,          TICK_CPS_MS);
 #endif
 
 #else

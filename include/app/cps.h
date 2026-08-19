@@ -18,6 +18,12 @@
 
 #include <stdint.h>
 
+#include "at32f403a.h"
+
+/* Which port the current session is using. UART4 for a cable session, USART1
+ * when the host connected over Bluetooth. */
+USART_TypeDef *cps_active_port(void);
+
 /* CPS protocol state */
 typedef enum {
     CPS_STATE_IDLE       = 0,

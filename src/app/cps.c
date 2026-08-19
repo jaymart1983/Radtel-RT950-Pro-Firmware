@@ -54,6 +54,29 @@ uint16_t cps_crc_ccitt(const uint8_t *data, uint16_t offset, uint16_t length)
 
 /* Frame TX helper ------------------------------------------------- */
 
+/*
+ * Which port this session is using.
+ *
+ * CPS used to name UART4 directly, in both directions, which meant programming
+ * only ever worked down the cable. The firmware updater had the same problem and
+ * was fixed the same way: remember which port the handshake arrived on and
+ * answer on that one.
+ *
+ * That is all it takes, because the Bluetooth module is a transparent serial
+ * bridge on USART1. Bytes written there arrive at the host as notifications, so
+ * a session opened over Bluetooth completes over Bluetooth without the protocol
+ * knowing the difference. It is how the OEM programs wirelessly.
+ *
+ * Defaults to UART4 so a cable session behaves exactly as before if nothing
+ * ever sets it.
+ */
+static USART_TypeDef *volatile cps_port = UART4;
+
+USART_TypeDef *cps_active_port(void)
+{
+    return cps_port;
+}
+
 static void cps_send_frame(uint8_t cmd, const uint8_t *payload, uint8_t len)
 {
     uint8_t frame[CPS_PACKET_SIZE + 16];
@@ -70,7 +93,7 @@ static void cps_send_frame(uint8_t cmd, const uint8_t *payload, uint8_t len)
     frame[6 + len]     = (uint8_t)(crc >> 8);
     frame[6 + len + 1] = (uint8_t)(crc & 0xFF);
 
-    uart_send_buf(UART4, frame, 8 + len);
+    uart_send_buf(cps_port, frame, 8 + len);
 }
 
 /* Frame RX: try to parse a complete frame from rx_buf ------------ */
@@ -201,11 +224,32 @@ int cps_is_active(void)
 
 int cps_poll(void)
 {
-    /* Drain UART4 ring buffer into local frame buffer */
-    while (uart_cps_rx_available() && rx_pos < sizeof(rx_buf)) {
-        int16_t ch = uart_cps_rx_read();
-        if (ch >= 0)
-            rx_buf[rx_pos++] = (uint8_t)ch;
+    /* Drain whichever port is carrying this session.
+     *
+     * Both are drained while idle, because until a handshake arrives we do not
+     * know which one the host will use. Once a session is running only its own
+     * port is read, so a stray byte on the other cannot corrupt a transfer in
+     * progress. */
+    if (cps_state == CPS_STATE_IDLE || cps_port == UART4) {
+        while (uart_cps_rx_available() && rx_pos < sizeof(rx_buf)) {
+            int16_t ch = uart_cps_rx_read();
+            if (ch >= 0) {
+                if (cps_state == CPS_STATE_IDLE)
+                    cps_port = UART4;
+                rx_buf[rx_pos++] = (uint8_t)ch;
+            }
+        }
+    }
+
+    if (cps_state == CPS_STATE_IDLE || cps_port == USART1) {
+        while (uart_bt_rx_available() && rx_pos < sizeof(rx_buf)) {
+            int16_t ch = uart_bt_rx_read();
+            if (ch >= 0) {
+                if (cps_state == CPS_STATE_IDLE)
+                    cps_port = USART1;
+                rx_buf[rx_pos++] = (uint8_t)ch;
+            }
+        }
     }
 
     switch (cps_state) {
