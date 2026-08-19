@@ -142,6 +142,30 @@ connection fault rather than a firmware one, because once a handshake got
 through the updater takes over the UART and never returns to the display loop.
 The measurement is still available but now only when explicitly triggered.
 
+## Boot Audio, Solved
+
+Worth recording because the fix was nowhere near where the search was.
+
+The radio made a burst of noise at power on. The stock firmware does not, so it
+was ours. Four separate attempts moved the mute earlier -- into the audio gate,
+then the top of main(), then SystemInit ahead of the clock setup -- and none
+changed anything.
+
+The cause was that our boot sequence unmuted the speaker three times: an
+explicit clear of PE1 in hw_init commented "unmute speaker", and two more in the
+audio bring-up. Every mute was being undone further down. Moving it earlier
+could never have worked, and nobody checked whether something was clearing it.
+
+Why that code existed is the useful part. It was copied from the OEM's boot
+state and the comment says so: PE1=LOW (unmuted). The OEM can afford an unmuted
+speaker at boot because it holds a "loading" splash for a second or more first,
+long enough for the rails, the PLL and the front end to settle before anything
+is audible. We reach a drawn screen in a fraction of that, so the same GPIO
+state exposes the transient the delay hides.
+
+Copying the OEM's end state without its timing is the same error as adopting the
+RT-900's AGC values: correct in its original context, wrong in ours.
+
 ## Open Issues
 
 Audio quality is poor on some channels. The leading suspect is that the channel
@@ -163,6 +187,9 @@ the top threshold is 0xBB, while a charged pack reads about 0x99 on the
 corrected channel, so the level enum would under report.
 
 The case runs warm after extended use.
+
+The residual tail on unkey is very short but not silent. The stock firmware has
+none, so it is reachable.
 
 FONT_DISPLAY base address is unconfirmed.
 
