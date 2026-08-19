@@ -80,6 +80,7 @@ SRCS = \
 	$(SRC_DIR)/tests/rung4.c \
 	$(SRC_DIR)/tests/rung5.c \
 	$(SRC_DIR)/tests/rung6.c \
+	$(SRC_DIR)/tests/rung7.c \
 	$(SRC_DIR)/debug_uart.c
 
 OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
@@ -125,7 +126,7 @@ BTF_KEY = 00000000000000000000000000000000
 #  Build targets
 # ==========================================================================
 
-.PHONY: all clean flash btf size disasm test rung1 rung2 rung3 rung4 rung5 rung6
+.PHONY: all clean flash btf size disasm test rung1 rung2 rung3 rung4 rung5 rung6 rung7
 
 all: $(BIN) $(HEX) size
 
@@ -162,6 +163,10 @@ CFLAGS += -DRUNG4
 endif
 
 # Receiver bring-up build (RX only): make rung5
+ifdef RUNG7
+CFLAGS += -DRUNG7
+endif
+
 ifdef RUNG6
 CFLAGS += -DRUNG6
 endif
@@ -275,3 +280,10 @@ rung6:
 	@$(MAKE) all RUNG6=1 DEBUG=1
 	@echo ""
 	@echo "  Rung 6 (operating screen + menu) built -> $(BIN)"
+
+# VFO/memory operation with a two level menu: make rung7
+rung7:
+	@$(MAKE) clean
+	@$(MAKE) all RUNG7=1 DEBUG=1
+	@echo ""
+	@echo "  Rung 7 (VFO/MEM + two level menu) built -> $(BIN)"
