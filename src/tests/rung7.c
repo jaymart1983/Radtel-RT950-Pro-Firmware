@@ -55,27 +55,38 @@
 
 /* Palette.
  *
- * Pastels rather than the saturated primaries this started with. Full intensity
- * yellow and green on black are harsh over time, and on a display you glance at
- * constantly that matters more than it sounds. Same hues, lower saturation.
+ * Black and white, with colour reserved for the one thing where colour IS the
+ * information: the battery. Everything else is a shade of grey.
+ *
+ * The previous attempt used pastels throughout, and the result read as
+ * uniformly grey -- low saturation across the whole screen removes the contrast
+ * that makes a layout legible, and selection became a colour difference too
+ * slight to see. Selection is now a filled bar rather than a hue, which works
+ * regardless of palette.
  */
 #define BG         0x0000      /* black */
-#define C_SEL_BG   0x2966      /* slate: the selected radio's band */
-#define C_TEXT     0xE75D      /* soft white, not pure */
-#define C_DIM      0x7BF0      /* grey: the radios you are not on */
-#define C_MINT     0xAB37      /* pastel green: open squelch, healthy battery */
-#define C_SKY      0xA65E      /* pastel blue: frequencies */
-#define C_SAND     0xF714      /* pastel yellow: selection, warnings */
-#define C_ROSE     0xF514      /* pastel red: closed squelch, low battery */
+#define C_TEXT     0xFFFF      /* white: the thing you are reading */
+#define C_DIM      0x6B4D      /* grey: the radios you are not on */
+#define C_SEL_BG   0xFFFF      /* selection is white-on-black inverted */
+#define C_SEL_FG   0x0000
+#define C_BAND     0x2124      /* faint fill marking the selected radio */
+#define C_BAR      0xC618      /* signal bar, light grey */
+#define C_BAR_BG   0x2124
 
-/* Layout: three radios take most of the panel, a status strip above them and
- * the action bar below. */
+/* Battery, and only the battery, carries colour. */
+#define C_BATT_OK  0x2FE6      /* green */
+#define C_BATT_MID 0xFE60      /* amber */
+#define C_BATT_LOW 0xF9C6      /* red */
+
+/* Layout: three radios take most of the panel, a status strip above them and a
+ * full width action bar below. */
 #define X_M        4
 #define Y_TOPBAR   4
 #define ROW_H      62
 #define Y_ROW(n)   (34 + (n) * ROW_H)
-#define Y_BOTTOM   296
-#define Y_LIST     120         /* the open list grows UP from the bar */
+#define BOTTOM_H   30
+#define Y_BOTTOM   (LCD_HEIGHT - BOTTOM_H)
+#define Y_LIST     120
 #define BAR_W      150
 #define BAR_H      10
 
@@ -406,7 +417,7 @@ static void draw_battery(void)
     const uint16_t bw = 34, bh = 16;
     const uint16_t bx = (uint16_t)(LCD_WIDTH - bw - 6), by = Y_TOPBAR;
 
-    uint16_t col = (pct > 50) ? C_MINT : (pct > 20) ? C_SAND : C_ROSE;
+    uint16_t col = (pct > 50) ? C_BATT_OK : (pct > 20) ? C_BATT_MID : C_BATT_LOW;
 
     /* Body outline, then the nub on the right, then the fill inside. */
     lcd_fill_rect(bx, by, bw, bh, C_DIM);
@@ -452,16 +463,16 @@ static void draw_topbar(void)
 }
 
 /* The signal bar, drawn inside the selected radio's band. */
-static void draw_signal_in_row(uint16_t y, uint16_t rssi, uint16_t bg)
+static void draw_signal_in_row(uint16_t y, uint16_t rssi)
 {
     const uint16_t lo = 76, hi = 226;
     uint16_t v = (rssi < lo) ? lo : ((rssi > hi) ? hi : rssi);
     uint16_t fill = (uint16_t)(((uint32_t)(v - lo) * BAR_W) / (hi - lo));
 
-    lcd_fill_rect(X_M, y, fill, BAR_H, rxgate_is_open() ? C_MINT : C_SKY);
+    lcd_fill_rect(X_M, y, fill, BAR_H, rxgate_is_open() ? C_TEXT : C_BAR);
     if (fill < BAR_W)
         lcd_fill_rect((uint16_t)(X_M + fill), y,
-                      (uint16_t)(BAR_W - fill), BAR_H, bg == BG ? 0x2104 : bg);
+                      (uint16_t)(BAR_W - fill), BAR_H, C_BAR_BG);
 }
 
 /*
@@ -476,7 +487,7 @@ static void draw_radio_row(uint8_t n)
     uint8_t i;
     const uint8_t sel = (n == vfo_idx);
     const uint16_t y  = Y_ROW(n);
-    const uint16_t bg = sel ? C_SEL_BG : BG;
+    const uint16_t bg = sel ? C_BAND : BG;
 
     lcd_fill_rect(0, (uint16_t)(y - 4), LCD_WIDTH, (uint16_t)(ROW_H - 4), bg);
 
@@ -500,7 +511,7 @@ static void draw_radio_row(uint8_t n)
     }
     pad_to(buf, i, 14);
     font_draw_string(FONT_LARGE, X_M, y, buf,
-                     sel ? C_SKY : C_DIM, bg);
+                     sel ? C_TEXT : C_DIM, bg);
 
     /* Second line: channel name in memory, and the tone if one is set. */
     i = 0;
@@ -537,23 +548,42 @@ static void draw_radio_row(uint8_t n)
 
     /* Signal, only under the radio actually being received. */
     if (sel)
-        draw_signal_in_row((uint16_t)(y + 46), rxgate_rssi(), bg);
+        draw_signal_in_row((uint16_t)(y + 46), rxgate_rssi());
 }
 
 static void draw_bottom(void)
 {
+    /*
+     * A bar across the whole width, in the large face, with the selected item
+     * inverted rather than tinted.
+     *
+     * Brackets and a colour change were too subtle at a glance -- and with a
+     * near-monochrome palette a tint is barely a difference at all. Inversion
+     * reads instantly and does not depend on the palette.
+     */
     static const char *names[BOT_COUNT] = { "MENU", "SCAN", "LOCK" };
-    char buf[40];
-    uint8_t i = 0;
+    const uint16_t cell = LCD_WIDTH / BOT_COUNT;
+
+    lcd_fill_rect(0, Y_BOTTOM, LCD_WIDTH, BOTTOM_H, BG);
 
     for (uint8_t k = 0; k < BOT_COUNT; k++) {
-        if (k == bot_sel) buf[i++] = '[';
-        i = str_put(buf, i, names[k]);
-        if (k == bot_sel) buf[i++] = ']';
-        buf[i++] = ' ';
+        const uint16_t x   = (uint16_t)(k * cell);
+        const uint8_t  sel = (k == bot_sel);
+        const uint16_t bg  = sel ? C_SEL_BG : BG;
+        const uint16_t fg  = sel ? C_SEL_FG : C_TEXT;
+
+        if (sel)
+            lcd_fill_rect(x, Y_BOTTOM, cell, BOTTOM_H, C_SEL_BG);
+
+        /* Centre each label in its cell: the large face is 13 px wide. */
+        uint8_t len = 0;
+        while (names[k][len]) len++;
+        uint16_t tw = (uint16_t)(len * 13u);
+        uint16_t tx = (uint16_t)(x + ((cell > tw) ? (cell - tw) / 2u : 0u));
+
+        font_draw_string(FONT_LARGE, tx, (uint16_t)(Y_BOTTOM + 3),
+                         names[k], fg, bg);
     }
-    pad_to(buf, i, 22);
-    font_draw_string(FONT_MEDIUM, X_M, Y_BOTTOM, buf, C_SAND, BG);
 }
 
 /* ---- scanning ----------------------------------------------------------
@@ -730,8 +760,16 @@ static void draw_list(void)
     for (uint8_t k = 0; k < n; k++) {
         list_label(k, buf);
         uint16_t y = (uint16_t)(Y_BOTTOM - 22 - (n - k) * 22);
+        /* Inverted selection, for the same reason as the bottom bar: a tint
+         * is not visible enough, especially in a near-monochrome palette. */
+        const uint8_t  sel = (k == item_sel);
+        const uint16_t bg  = sel ? C_SEL_BG : BG;
+
+        if (sel)
+            lcd_fill_rect(0, (uint16_t)(y - 2), LCD_WIDTH, 22, C_SEL_BG);
+
         font_draw_string(FONT_MEDIUM, X_M, y, buf,
-                         (k == item_sel) ? C_SAND : C_TEXT, BG);
+                         sel ? C_SEL_FG : C_TEXT, bg);
     }
 }
 
@@ -943,9 +981,20 @@ void rung7_display(void)
 
     scan_poll();
 
-    /* The signal bar and the battery are the only things that change on their
-     * own, so only they are repainted here. */
-    draw_signal_in_row((uint16_t)(Y_ROW(vfo_idx) + 46), rxgate_rssi(), C_SEL_BG);
+    /*
+     * Periodic repaints are suppressed while a list is open.
+     *
+     * The list overlays the radio rows, and the signal bar was still being
+     * painted underneath it every tick -- drawing a strip through the middle of
+     * the menu, and leaving part of it behind when the list closed. Anything
+     * that redraws on its own has to respect whatever is on top of it.
+     *
+     * The battery keeps updating, because it sits in the top bar which the list
+     * never covers.
+     */
+    if (!expanded)
+        draw_signal_in_row((uint16_t)(Y_ROW(vfo_idx) + 46), rxgate_rssi());
+
     draw_battery();
     backlight_tick(TICK_DISPLAY_MS);
 }
