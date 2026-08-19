@@ -354,6 +354,28 @@ void power_off(void)
 {
     dbg_puts("[PWR] shutdown sequence\n");
 
+    /*
+     * Leave a black panel behind.
+     *
+     * Traced with the backlight pin logged through boot: PC6 is LOW entering
+     * lcd_init, LOW leaving it, and LOW right up until the splash lights it.
+     * Our firmware never lights the panel early, so the ghost of the previous
+     * screen happens BEFORE our first instruction -- while the OEM bootloader
+     * runs, which is not our code and which we do not replace.
+     *
+     * The controller keeps its contents across the power cycle, so the only
+     * lever we have is what is in it when we leave. Clearing it means the
+     * bootloader has nothing to reveal.
+     *
+     * Deliberately black rather than the boot image: painting the splash here
+     * was tried and rejected, and black is also honest -- the radio is off, and
+     * a picture would suggest it is doing something.
+     *
+     * Before __disable_irq(), because this drives the parallel bus and should
+     * not run with the system half torn down.
+     */
+    lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);
+
     __disable_irq();
 
     /* Turn off RF - clear PA enable (PE4) and relay controls */

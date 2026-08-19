@@ -356,8 +356,15 @@ void hw_init(void)
     IWDG_FEED();
 
     /* LCD ------------------------------------------------------------ */
+    /* Measure, rather than assume, what the backlight is doing at each stage.
+     * Three fixes based on reasoning about this have changed nothing, which
+     * means the reasoning is wrong somewhere it cannot be seen. */
+    dbg_reg("[BL] entering lcd_init, PC6=0x",
+            (unsigned long)((LCD_BL_PORT->ODR >> 6) & 1u));
     dbg_puts("[DBG] lcd_init...\n");
     lcd_init();
+    dbg_reg("[BL] after lcd_init,   PC6=0x",
+            (unsigned long)((LCD_BL_PORT->ODR >> 6) & 1u));
     IWDG_FEED();
     /* Backlight pin configured, but left OFF.
      *

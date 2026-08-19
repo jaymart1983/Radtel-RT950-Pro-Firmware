@@ -11,6 +11,8 @@
 
 #include "app/splash.h"
 #include "app/font.h"
+#include "debug_uart.h"
+#include "rt950_pinmap.h"
 #include "drivers/lcd.h"
 #include "drivers/spi.h"
 #include "drivers/flash_layout.h"
@@ -153,8 +155,27 @@ void splash_show_with_delay(uint16_t ms)
      * backlight the instant after a write can catch the previous contents still
      * on screen. That is the ghost. A few frames is enough.
      */
-    delay_ms(60);
+    /*
+     * Light the panel promptly, as the OEM does, so turning the knob gives
+     * immediate feedback that the radio is powering up rather than a second of
+     * darkness.
+     *
+     * Safe now: lcd_init has cleared to black and the caption is drawn, and
+     * shutdown leaves a black panel so even the bootloader's window before us
+     * has nothing to show.
+     */
     lcd_backlight_on();
+
+    /* (was) BISECT: the backlight is not touched here at all.
+     *
+     * Three attempts at controlling when the panel lights have not moved the
+     * ghost -- deferring Display ON, clearing the backlight pin in SystemInit,
+     * and settling before switching on. So the assumption that this code
+     * controls when the panel first lights is itself suspect.
+     *
+     * With this removed the panel should stay dark until backlight_init runs,
+     * after the splash and the first UI paint. If a ghost still appears, then
+     * something other than this is lighting it and the search moves there. */
 
     lcd_set_window(0, 0, LCD_WIDTH - 1, LCD_HEIGHT - 1);
     lcd_gram_write();
