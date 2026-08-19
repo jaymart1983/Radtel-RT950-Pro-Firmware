@@ -22,7 +22,7 @@ extern void delay_ms(uint32_t ms);
  * Short: the streaming itself already takes a moment, so the image is on screen
  * for longer than this number suggests. It exists to stop the splash flicking
  * past, not to pad the boot. */
-#define SPLASH_DEFAULT_DELAY_MS  600
+#define SPLASH_DEFAULT_DELAY_MS  1000
 #define SPLASH_ROW_BYTES         (LCD_WIDTH * 2)   /* 240 px x 2 B = 480 B */
 
 /* Static row buffer - avoids large stack allocation */
@@ -145,6 +145,15 @@ void splash_show_with_delay(uint16_t ms)
      * behind it. Nothing stale is ever revealed and the screen comes alive
      * almost immediately.
      */
+    /*
+     * A short settle before lighting it.
+     *
+     * Writing the controller's memory is not the same as the glass showing it:
+     * the panel refreshes from that memory a frame at a time, so raising the
+     * backlight the instant after a write can catch the previous contents still
+     * on screen. That is the ghost. A few frames is enough.
+     */
+    delay_ms(60);
     lcd_backlight_on();
 
     lcd_set_window(0, 0, LCD_WIDTH - 1, LCD_HEIGHT - 1);

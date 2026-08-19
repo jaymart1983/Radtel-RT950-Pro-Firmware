@@ -614,7 +614,7 @@ void rung7_init(void)
      * transient, but that is fixed properly now -- nothing unmutes during boot
      * and the gate waits for a settled receiver -- so the splash no longer has
      * to pad the boot to hide anything. */
-    splash_show_with_delay(600);
+    splash_show_with_delay(1000);
 
     channel_init();
     vfo_load_all();

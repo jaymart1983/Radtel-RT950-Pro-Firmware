@@ -510,9 +510,19 @@ void lcd_init(void)
     /* Display Inversion On - V0.27 @ 0x08026B08 (required for IPS) */
     lcd_write_command(0x21);
 
-    /* Display ON - V0.27 @ 0x08026B0E */
-    lcd_write_command(0x29);
-    delay_ms(20);
+    /*
+     * Display ON is deliberately NOT issued here.
+     *
+     * The OEM issues it at this point too, but its boot is slow enough that
+     * painting always finished before its backlight came on. Ours got fast
+     * enough to expose the window that was always there: with the display
+     * driving and the panel holding undefined memory, whatever is in the
+     * controller is on the glass the instant the backlight rises.
+     *
+     * There is no clear command on this controller -- clearing means writing
+     * pixels -- so the controller-level answer is to keep the display off while
+     * that happens. It goes on below, after the clear.
+     */
 
     /*
      * Clear to black BEFORE the backlight comes on.
@@ -526,6 +536,10 @@ void lcd_init(void)
      * Clearing first costs one full frame write at boot and removes both.
      */
     lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);
+
+    /* Now there is something safe to show: black. */
+    lcd_write_command(0x29);    /* Display ON */
+    delay_ms(20);
 
     /*
      * The backlight is deliberately NOT switched on here.
