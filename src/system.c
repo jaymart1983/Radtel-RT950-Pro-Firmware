@@ -182,6 +182,38 @@ static void clock_config(void)
 
 void SystemInit(void)
 {
+    /*
+     * ---- 0. Mute the speaker, before anything else in the firmware ----
+     *
+     * This is the earliest software instruction that runs after reset, ahead of
+     * the clock setup and of main().
+     *
+     * The burst of noise at power on survived being muted at the top of main(),
+     * and the operator's observation localised it: the screen shows the
+     * previous session's frame, which the LCD retains in its own RAM across
+     * power-off, and the static arrives BEFORE our boot indicator blinks. That
+     * places it ahead of essentially all of our code.
+     *
+     * Written as bare register writes rather than through the GPIO driver
+     * because none of that is initialised yet, and it must not depend on
+     * anything:
+     *   CRM APB2EN bit 6 = GPIOE clock
+     *   GPIOE CRL, PE1 -> output push-pull 2 MHz (nibble 1 = 0x2)
+     *   GPIOE BSRR bit 1 -> drive PE1 HIGH, which is mute
+     *
+     * If noise still arrives after this, it is not coming from our firmware at
+     * all: it is the OEM bootloader, which runs before us and which we do not
+     * replace. The stock firmware is silent on power-up, so if it comes to that,
+     * the difference must be in what the bootloader is handed or in what the
+     * OEM leaves behind at shutdown, not in anything the application can do.
+     */
+    *(volatile uint32_t *)0x40021018UL |= (1UL << 6);       /* CRM APB2EN: GPIOE */
+    {
+        volatile uint32_t *gpioe_crl = (volatile uint32_t *)0x40011800UL;
+        *gpioe_crl = (*gpioe_crl & ~(0xFUL << 4)) | (0x2UL << 4);
+        *(volatile uint32_t *)0x40011810UL = (1UL << 1);    /* BSRR: PE1 HIGH */
+    }
+
     /* ---- 1. Enable FPU - fw 0x080216DE ---- */
     /* CPACR (0xE000ED88) |= 0x00F00000: grant CP10/CP11 full access */
     FPU_CPACR |= (0xFUL << 20);

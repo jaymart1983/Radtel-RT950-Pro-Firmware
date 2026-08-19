@@ -16,6 +16,23 @@
 #include <stdint.h>
 
 /* --- Key codes (column * 4 + row for matrix, fixed codes for GPIO) ------ */
+/*
+ * CONFIRMED ON HARDWARE. Every one of these twenty codes was checked by
+ * pressing the physical key and reading back what the driver reported, so the
+ * numbering below is measured rather than assumed:
+ *
+ *     Up 16   Down 17   Left 18   Right 19
+ *     OK 11   Back 7    ABC 3     V/M 15
+ *     1 0   2 1   3 2   4 4   5 5   6 6   7 8   8 9   9 10   0 13   * 12   # 14
+ *
+ * The constant names come from the header's original phone-style layout and do
+ * NOT match this radio's legends: KEY_C_MENU is the OK key, KEY_A_VFO is ABC,
+ * KEY_B_SCAN is Back, KEY_D_BAND is V/M, and KEY_C4R0..3 are the arrows.
+ * Renaming them would touch every caller, so the mapping is recorded here.
+ *
+ * The OEM keeps its own table in flash, indexed [col*4 + row], at 0x0803092A in
+ * V0.29. Its numbering differs from ours; both describe the same hardware.
+ */
 #define KEY_1           0       /* C0 R0 */
 #define KEY_2           1       /* C0 R1 */
 #define KEY_3           2       /* C0 R2 */
