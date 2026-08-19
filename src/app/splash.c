@@ -105,6 +105,7 @@ void splash_show_with_delay(uint16_t ms)
 
     spi_flash_read(FLASH_ADDR_SPLASH, hdr, SPLASH_HDR_LEN);
 
+
     if (hdr[0] == SPLASH_MAGIC0 && hdr[1] == SPLASH_MAGIC1) {
         uint32_t len = ((uint32_t)hdr[4] << 24) | ((uint32_t)hdr[5] << 16)
                      | ((uint32_t)hdr[6] << 8)  |  (uint32_t)hdr[7];

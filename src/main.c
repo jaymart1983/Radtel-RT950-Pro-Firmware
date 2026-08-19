@@ -365,9 +365,19 @@ void hw_init(void)
                     GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_set_pin(LCD_BL_PORT, LCD_BL_PIN);
 
-    /* LCD diagnostic: fill screen blue to confirm 8080 bus works */
-    dbg_puts("[DBG] lcd_fill blue...\n");
-    lcd_fill_rect(0, 0, 240, 320, 0x001F);  /* RGB565 blue */
+    /* The blue screen fill that used to be here is gone.
+     *
+     * It was a bring-up diagnostic to prove the 8080 bus worked, and it ran on
+     * every boot, which is the blue wash seen for an instant before the boot
+     * image. The bus is long since proven -- the radio draws a full UI -- so
+     * the diagnostic cost a visible artefact on every power-up for no
+     * information.
+     *
+     * Worth noting how this was found: it was assumed to be undefined
+     * controller memory being displayed, and a clear was added to lcd_init to
+     * fix that. The clear changed nothing, because the screen was being painted
+     * blue deliberately, a few lines further on.
+     */
     IWDG_FEED();
 
     /* -- Audio diagnostic SKIPPED (moved to post-init beep test) -- */

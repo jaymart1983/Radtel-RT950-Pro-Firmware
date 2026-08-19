@@ -93,6 +93,28 @@ def main():
     img = Image.open(src).convert("RGB")
     print(f"source: {img.size[0]}x{img.size[1]}")
 
+    # Trim uniform border rows and columns.
+    #
+    # The source carried a light edge row. Scaled and thresholded it became a
+    # solid white line across the bottom of the panel, which looked like a
+    # display fault rather than part of the picture. Cropping the border before
+    # anything else removes that class of artefact at the source.
+    bg = background_colour(img)
+    w, h = img.size
+    def row_uniform(y):
+        return all(img.getpixel((x, y))[:3] != bg for x in range(w)) or \
+               all(img.getpixel((x, y))[:3] == bg for x in range(w))
+    top, bottom = 0, h - 1
+    while top < bottom and not row_uniform(top) is None and \
+            all(img.getpixel((x, top))[:3] != bg for x in range(w)):
+        top += 1
+    while bottom > top and \
+            all(img.getpixel((x, bottom))[:3] != bg for x in range(w)):
+        bottom -= 1
+    if (top, bottom) != (0, h - 1):
+        img = img.crop((0, top, w, bottom + 1))
+        print(f"cropped uniform border: rows {top}..{bottom}")
+
     scale = min(WIDTH / img.size[0], HEIGHT / img.size[1])
     new = (max(1, int(img.size[0] * scale)), max(1, int(img.size[1] * scale)))
     fitted = img.resize(new, Image.LANCZOS)
