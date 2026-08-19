@@ -214,6 +214,33 @@ void SystemInit(void)
         *(volatile uint32_t *)0x40011810UL = (1UL << 1);    /* BSRR: PE1 HIGH */
     }
 
+    /*
+     * ---- 0b. Backlight OFF, before the display driver runs ----
+     *
+     * The panel keeps its contents, and the backlight pin keeps its state,
+     * across a power cycle at the knob. If the previous session left the
+     * backlight on, the old screen is lit for the whole of lcd_init -- reset,
+     * sleep out, the lot -- which is the ghost.
+     *
+     * Clearing it in hw_init was too late: that runs after lcd_init. Deferring
+     * Display ON did not help either, for the same reason. The only reliable
+     * point is here, alongside the speaker mute, before anything else executes.
+     *
+     * PC6 is the primary backlight enable and PB3 the secondary driver. Bare
+     * register writes because no driver is initialised yet:
+     *   CRM APB2EN bit 3 = GPIOB, bit 4 = GPIOC
+     *   CRL nibble -> output push-pull 2 MHz, BRR -> drive LOW
+     */
+    *(volatile uint32_t *)0x40021018UL |= (1UL << 3) | (1UL << 4);
+    {
+        volatile uint32_t *gpiob_crl = (volatile uint32_t *)0x40010C00UL;
+        volatile uint32_t *gpioc_crl = (volatile uint32_t *)0x40011000UL;
+        *gpiob_crl = (*gpiob_crl & ~(0xFUL << 12)) | (0x2UL << 12);  /* PB3 */
+        *gpioc_crl = (*gpioc_crl & ~(0xFUL << 24)) | (0x2UL << 24);  /* PC6 */
+        *(volatile uint32_t *)0x40010C14UL = (1UL << 3);             /* PB3 LOW */
+        *(volatile uint32_t *)0x40011014UL = (1UL << 6);             /* PC6 LOW */
+    }
+
     /* ---- 1. Enable FPU - fw 0x080216DE ---- */
     /* CPACR (0xE000ED88) |= 0x00F00000: grant CP10/CP11 full access */
     FPU_CPACR |= (0xFUL << 20);
