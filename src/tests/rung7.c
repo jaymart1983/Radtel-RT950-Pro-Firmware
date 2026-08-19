@@ -95,6 +95,47 @@ static uint8_t  op_mode = MODE_MEM;
 static uint8_t  vfo_idx;                 /* 0=A 1=B 2=C */
 static uint32_t vfo_hz[3];
 
+/*
+ * Carry the frequency across a mode change, in both directions.
+ *
+ * Switching between memory and VFO should not move you off what you are
+ * listening to. Going to VFO adopts the channel's frequency so you can tune away
+ * from where you were; coming back picks the channel nearest to where you tuned,
+ * which is the closest thing memory mode can offer to "stay put".
+ *
+ * The nearest search walks the channel table rather than keeping an index. It
+ * costs a few hundred SPI reads on one keypress, which is not noticeable, and it
+ * needs no cache to invalidate when channels are reprogrammed. Empty channels
+ * are skipped: channel_load() reports them and they must not win the comparison
+ * by being at frequency zero.
+ */
+static uint16_t nearest_channel(uint32_t hz)
+{
+    channel_t ch;
+    uint16_t best = 0;                 /* 0 = nothing found, caller keeps mode */
+    uint32_t best_delta = 0xFFFFFFFFu;
+
+    if (hz == 0)
+        return 0;
+
+    for (uint16_t n = 1; n <= CHANNEL_COUNT; n++) {
+        if (channel_load((uint16_t)(n - 1), &ch) != 0)
+            continue;                  /* empty slot */
+        if (ch.rx_freq_hz == 0)
+            continue;
+
+        uint32_t d = (ch.rx_freq_hz > hz) ? (ch.rx_freq_hz - hz)
+                                          : (hz - ch.rx_freq_hz);
+        if (d < best_delta) {
+            best_delta = d;
+            best = n;
+            if (d == 0)
+                break;                 /* exact match, nothing can beat it */
+        }
+    }
+    return best;
+}
+
 static void vfo_load_all(void)
 {
     /* 98, not 96: wl_read writes a whole record and WL_VFOCFG.record_size is
@@ -534,7 +575,22 @@ void rung7_display(void)
             switch (ev.param) {
             case KEY_D_BAND:                /* V/M: memory or VFO */
                 if (!in_menu) {
-                    op_mode = (op_mode == MODE_MEM) ? MODE_VFO : MODE_MEM;
+                    if (op_mode == MODE_MEM) {
+                        /* Take the channel's frequency into the VFO so the
+                         * switch does not change what you are hearing. */
+                        if (tuned_hz)
+                            vfo_hz[vfo_idx] = tuned_hz;
+                        op_mode = MODE_VFO;
+                    } else {
+                        /* Land on the nearest programmed channel. If nothing is
+                         * programmed there is no sensible channel to show, so
+                         * stay in VFO rather than jump to channel 1. */
+                        uint16_t n = nearest_channel(vfo_hz[vfo_idx]);
+                        if (n) {
+                            cur_ch  = n;
+                            op_mode = MODE_MEM;
+                        }
+                    }
                     repaint();
                 }
                 break;
