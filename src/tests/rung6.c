@@ -14,23 +14,21 @@
  * what the ladder has proven: font rendering, the channel store, the BK4829
  * receive path, rxgate, the backlight module and the battery ADC.
  *
- * NAVIGATION, AND WHY IT IS DRIVEN BY THE KNOB
+ * NAVIGATION
  *
- * The keypad header describes a phone-style matrix, KEY_1 through KEY_D_BAND,
- * but this radio has a D-pad and an OK key. Which physical button produces
- * which code is therefore not known, and guessing it would waste a flash.
+ *   OK          open the menu, and change the selected setting
+ *   Up / Down   move through the menu, or change channel on the main screen
+ *   Back        leave the menu
+ *   knob        change channel, or move through the menu
  *
- * So the knob drives everything, since the encoder is proven and unambiguous,
- * and every key press is displayed with its code. Using the radio for a minute
- * produces the key map as a side effect, and the next rung can wire the D-pad
- * properly instead of assuming.
+ * The key map is not guessed. keypad.c carries it, measured on hardware, along
+ * with the finding that the pinmap's matrix table is wrong in every position:
  *
- *   knob            change channel, or move through the menu
- *   any key         enter the menu, then step the selected setting
- *   no input 10 s   leave the menu
+ *   KEY_C_MENU = OK      KEY_A_VFO = ABC     KEY_B_SCAN = Back
+ *   KEY_D_BAND = V/M     KEY_C4R0..3 = Up, Down, Left, Right
  *
- * Leaving on a timeout rather than a back key is also deliberate: it needs no
- * key map to work.
+ * The constant names come from the header's original phone-style layout and do
+ * not match this radio's legends, which is why they read oddly here.
  */
 
 #include "tests/rung6.h"
@@ -47,6 +45,7 @@
 #include "app/power.h"
 #include "drivers/gpio.h"
 #include "rt950_pinmap.h"
+#include "app/keypad.h"
 #include "debug_uart.h"
 
 #include <stdint.h>
@@ -382,18 +381,45 @@ void rung6_display(void)
         case EVT_KEY_LONG_PRESS:
         case EVT_SIDEKEY_PRESS:
             backlight_poke();
-            last_key = (uint8_t)ev.param;
+            last_key  = (uint8_t)ev.param;
+            menu_idle = 0;
             dbg_puts("[RUNG6] key=");
             dbg_dec_u32(ev.param);
             dbg_newline();
-            if (!in_menu) {
-                in_menu   = 1;
-                menu_sel  = 0;
-                menu_idle = 0;
-                repaint();
-            } else {
-                menu_idle = 0;
-                menu_step_value();
+
+            switch (ev.param) {
+            case KEY_C_MENU:                /* OK */
+                if (!in_menu) {
+                    in_menu  = 1;
+                    menu_sel = 0;
+                    repaint();
+                } else {
+                    menu_step_value();
+                }
+                break;
+
+            case KEY_B_SCAN:                /* Back */
+                if (in_menu) {
+                    in_menu = 0;
+                    repaint();
+                }
+                break;
+
+            case KEY_C4R0:                  /* Up */
+            case KEY_C4R1:                  /* Down */ {
+                int8_t d = (ev.param == KEY_C4R0) ? -1 : +1;
+                if (in_menu) {
+                    menu_sel = (uint8_t)((menu_sel + M_COUNT + d) % M_COUNT);
+                    draw_menu();
+                } else {
+                    if (d > 0 && cur_ch < CHANNEL_COUNT) cur_ch++;
+                    if (d < 0 && cur_ch > 1)             cur_ch--;
+                }
+                break;
+            }
+
+            default:
+                break;
             }
             break;
 
