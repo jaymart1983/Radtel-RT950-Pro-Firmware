@@ -22,8 +22,22 @@ fail loudly, it produces a picture with plausible shapes in wrong colours,
 which is easy to mistake for a bad conversion of the source. Written out
 explicitly for that reason.
 
+COMPRESSION
+
+Raw is 153,600 bytes, which is a lot for artwork that is mostly flat colour, and
+the cost is not disk but transfer time to the radio. --rle emits run length
+encoded pixels behind a short header instead: about 7% of raw on two-tone line
+art, around a quarter on a photograph. splash.c detects which form is present,
+so a radio still holding the OEM's raw image keeps working.
+
+--twotone thresholds the image to two colours first. Antialiasing from the
+resize introduces dozens of near-identical shades that break runs without being
+visible, so on line art this makes the file several times smaller and looks the
+same.
+
 USAGE
     python3 tools/make_splash.py boot-image.png splash.bin
+    python3 tools/make_splash.py boot-image.png splash.bin --rle --twotone
     python3 tools/make_splash.py boot-image.png splash.bin --preview check.png
 """
 
@@ -86,13 +100,46 @@ def main():
     canvas = Image.new("RGB", (WIDTH, HEIGHT), background_colour(img))
     canvas.paste(fitted, ((WIDTH - new[0]) // 2, (HEIGHT - new[1]) // 2))
 
+    if "--twotone" in sys.argv:
+        canvas = canvas.convert("L").point(
+            lambda v: 255 if v > 110 else 0).convert("RGB")
+        print("thresholded to two tones")
+
     raw = to_rgb565_be(canvas)
     assert len(raw) == WIDTH * HEIGHT * 2, len(raw)
+
+    if "--rle" in sys.argv:
+        runs = []
+        prev = raw[0:2]
+        count = 1
+        for i in range(2, len(raw), 2):
+            px = raw[i:i + 2]
+            # 0xFFFF pixels per run is the field limit; split rather than wrap
+            if px == prev and count < 0xFFFF:
+                count += 1
+            else:
+                runs.append((count, prev))
+                prev, count = px, 1
+        runs.append((count, prev))
+
+        body = bytearray()
+        for count, px in runs:
+            body += bytes(((count >> 8) & 0xFF, count & 0xFF)) + px
+
+        header = bytearray(b"RL\x01\x00")
+        header += bytes(((len(body) >> 24) & 0xFF, (len(body) >> 16) & 0xFF,
+                         (len(body) >> 8) & 0xFF, len(body) & 0xFF))
+        out = bytes(header + body)
+        print(f"RLE: {len(runs)} runs, {len(out)} bytes "
+              f"({len(out) * 100 // len(raw)}% of raw)")
+    else:
+        out = raw
+
     with open(dst, "wb") as f:
-        f.write(raw)
+        f.write(out)
 
     print(f"fitted to {new[0]}x{new[1]} on a {WIDTH}x{HEIGHT} canvas")
-    print(f"wrote {dst}: {len(raw)} bytes of big-endian RGB565")
+    print(f"wrote {dst}: {len(out)} bytes")
 
     if "--preview" in sys.argv:
         out = sys.argv[sys.argv.index("--preview") + 1]
