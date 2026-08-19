@@ -16,6 +16,10 @@
 
 #ifdef DEBUG_UART
 
+/* Silence UART4 debug output while CPS owns that wire. The Bluetooth mirror is
+ * unaffected. */
+void dbg_uart_suppress(uint8_t on);
+
 void dbg_init(void);
 void dbg_puts(const char *s);
 void dbg_hex8(unsigned char v);
@@ -41,6 +45,7 @@ void dbg_reg(const char *label, unsigned long val);
 #define dbg_dec_u32(v)      ((void)0)
 #define dbg_dec_i32(v)      ((void)0)
 #define dbg_reg(l, v)       ((void)0)
+#define dbg_uart_suppress(on) ((void)0)
 
 #endif /* DEBUG_UART */
 #endif /* DEBUG_UART_H */

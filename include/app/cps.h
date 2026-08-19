@@ -26,14 +26,28 @@ USART_TypeDef *cps_active_port(void);
 
 /* CPS protocol state */
 typedef enum {
-    CPS_STATE_IDLE       = 0,
-    CPS_STATE_HANDSHAKE  = 1,
-    CPS_STATE_TRANSFER   = 2,
-    CPS_STATE_DONE       = 3,
+    /* The real sequence, recovered from the vendor's CPS software:
+     *
+     *   host "PROGRAMBT9000U"  ->  radio ACK 0x06
+     *   host 'F'               ->  radio 16 byte identity
+     *   host 'M'               ->  radio 12 byte model
+     *   host 25 byte SEND pkt  ->  radio ACK 0x06, session key derived
+     *   then framed commands
+     *
+     * Each reply is raw, not framed. Our earlier implementation counted
+     * handshake bytes and answered with a framed model, which is why no session
+     * ever got past the first step over either transport. */
+    CPS_STATE_IDLE       = 0,   /* accumulating the handshake string */
+    CPS_STATE_WANT_F     = 1,   /* handshake done, expecting 'F' */
+    CPS_STATE_WANT_M     = 2,   /* identity sent, expecting 'M' */
+    CPS_STATE_WANT_KEY   = 3,   /* model sent, expecting the SEND packet */
+    CPS_STATE_TRANSFER   = 4,
+    CPS_STATE_DONE       = 5,
 } cps_state_t;
 
 /* CPS command bytes */
 #define CPS_CMD_READ        0x52  /* 'R' - CPS requests read */
+#define CPS_CMD_TERMINATE   0x45  /* 'E' - end of write session */
 #define CPS_CMD_WRITE       0x57  /* 'W' - CPS sends data */
 #define CPS_CMD_READ_END    0x54  /* 'T' - read session complete */
 #define CPS_CMD_WRITE_END   0x58  /* 'X' - write session complete */

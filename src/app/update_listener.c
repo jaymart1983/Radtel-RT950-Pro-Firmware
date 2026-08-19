@@ -14,7 +14,20 @@
 #include "app/updater.h"
 
 /* Host handshake, byte for byte as firmware_upload.py sends it. */
-static const char HANDSHAKE[] = "PROGRAMBT9000U";
+/*
+ * Distinct from the CPS handshake, deliberately.
+ *
+ * This used to be "PROGRAMBT9000U", which is also what CPS uses to open a
+ * programming session. Once CPS was implemented properly both subsystems
+ * answered the same string, so the radio sent two ACKs and every CPS reply
+ * after that was shifted by one byte. It looked like a broken key exchange and
+ * was really two listeners talking over each other.
+ *
+ * CPS keeps the standard string, because the vendor's software and any future
+ * CHIRP driver use it and we do not get to change that. The soft update trigger
+ * is ours alone, so it takes a suffix no other tool sends.
+ */
+static const char HANDSHAKE[] = "PROGRAMBT9000U-FWUP";
 static const char UPDATE[]    = "UPDATE";
 
 #define HANDSHAKE_LEN  (sizeof(HANDSHAKE) - 1)

@@ -45,9 +45,34 @@ static void dbg_putc_bt(char c)
     USART1->DR = (uint8_t)c;
 }
 
+/*
+ * Debug output and CPS share UART4, so the debug stream has to stand aside
+ * while a programming session is running.
+ *
+ * They collided in exactly the way you would expect and it was not obvious:
+ * CPS replies were interleaved with "[RUNG7]" lines, and the host read the '['
+ * of a log message where it expected a command byte. It looked like a protocol
+ * mismatch rather than two writers on one wire.
+ *
+ * Suppression covers only the cable. The Bluetooth mirror keeps running, so a
+ * session over BLE can still be watched while it happens, and a session over
+ * the cable simply goes quiet for its duration.
+ */
+static volatile uint8_t dbg_uart4_quiet;
+
+void dbg_uart_suppress(uint8_t on)
+{
+    dbg_uart4_quiet = on ? 1u : 0u;
+}
+
 /* Polled TX: spin until transmit buffer empty, then write */
 static void dbg_putc(char c)
 {
+    if (dbg_uart4_quiet) {
+        dbg_putc_bt(c);          /* still visible over Bluetooth */
+        return;
+    }
+
     while (!(UART4->SR & USART_SR_TXE))
         ;
     UART4->DR = (uint8_t)c;

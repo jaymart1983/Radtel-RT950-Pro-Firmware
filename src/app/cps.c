@@ -19,6 +19,7 @@
  */
 
 #include "app/cps.h"
+#include "debug_uart.h"
 #include "drivers/uart.h"
 #include "drivers/spi.h"
 #include "drivers/bk4829.h"
@@ -54,98 +55,22 @@ uint16_t cps_crc_ccitt(const uint8_t *data, uint16_t offset, uint16_t length)
 
 /* Frame TX helper ------------------------------------------------- */
 
+
+
 /*
  * Which port this session is using.
  *
- * CPS used to name UART4 directly, in both directions, which meant programming
- * only ever worked down the cable. The firmware updater had the same problem and
- * was fixed the same way: remember which port the handshake arrived on and
- * answer on that one.
- *
- * That is all it takes, because the Bluetooth module is a transparent serial
- * bridge on USART1. Bytes written there arrive at the host as notifications, so
- * a session opened over Bluetooth completes over Bluetooth without the protocol
- * knowing the difference. It is how the OEM programs wirelessly.
- *
- * Defaults to UART4 so a cable session behaves exactly as before if nothing
- * ever sets it.
+ * CPS named UART4 directly, so programming only worked down the cable. The
+ * firmware updater had the same problem and was fixed the same way: remember
+ * which port the handshake arrived on and answer on that one. The Bluetooth
+ * module is a transparent serial bridge on USART1, so a session opened over
+ * Bluetooth completes over Bluetooth without the protocol knowing.
  */
 static USART_TypeDef *volatile cps_port = UART4;
 
 USART_TypeDef *cps_active_port(void)
 {
     return cps_port;
-}
-
-static void cps_send_frame(uint8_t cmd, const uint8_t *payload, uint8_t len)
-{
-    uint8_t frame[CPS_PACKET_SIZE + 16];
-    frame[0] = CPS_FRAME_HEADER;
-    frame[1] = CPS_FRAME_PAD;
-    frame[2] = CPS_FRAME_PAD;
-    frame[3] = CPS_FRAME_PAD;
-    frame[4] = cmd;
-    frame[5] = len;
-    if (len > 0 && payload)
-        memcpy(&frame[6], payload, len);
-
-    uint16_t crc = cps_crc_ccitt(frame, 0, 6 + len);
-    frame[6 + len]     = (uint8_t)(crc >> 8);
-    frame[6 + len + 1] = (uint8_t)(crc & 0xFF);
-
-    uart_send_buf(cps_port, frame, 8 + len);
-}
-
-/* Frame RX: try to parse a complete frame from rx_buf ------------ */
-
-static int cps_try_parse_frame(uint8_t *cmd, uint8_t *payload,
-                               uint8_t *payload_len)
-{
-    if (rx_pos < 8)
-        return 0;  /* need at least header + cmd + len + crc */
-
-    /* Scan for frame header 0xA5 */
-    uint16_t start = 0;
-    while (start < rx_pos && rx_buf[start] != CPS_FRAME_HEADER)
-        start++;
-
-    if (start > 0) {
-        /* Discard bytes before header */
-        memmove(rx_buf, &rx_buf[start], rx_pos - start);
-        rx_pos -= start;
-    }
-
-    if (rx_pos < 8)
-        return 0;
-
-    uint8_t data_len = rx_buf[5];
-    uint16_t frame_len = 6 + data_len + 2;
-
-    if (rx_pos < frame_len)
-        return 0;  /* incomplete frame */
-
-    /* Validate CRC */
-    uint16_t expected = cps_crc_ccitt(rx_buf, 0, 6 + data_len);
-    uint16_t received = ((uint16_t)rx_buf[6 + data_len] << 8) |
-                         rx_buf[7 + data_len];
-
-    if (expected != received) {
-        /* CRC mismatch - discard this frame header, try again */
-        memmove(rx_buf, &rx_buf[1], rx_pos - 1);
-        rx_pos--;
-        return 0;
-    }
-
-    *cmd = rx_buf[4];
-    *payload_len = data_len;
-    if (data_len > 0)
-        memcpy(payload, &rx_buf[6], data_len);
-
-    /* Remove parsed frame from buffer */
-    memmove(rx_buf, &rx_buf[frame_len], rx_pos - frame_len);
-    rx_pos -= frame_len;
-
-    return 1;
 }
 
 /* ---- session encryption -----------------------------------------------
@@ -173,6 +98,35 @@ static const uint8_t xor_key_table[20][4] = {
     { ' ','J','C','G' }, { 'P','N',' ','V' }, { 'J',' ','P','K' },
     { 'E','K',' ','L' }, { 'I',' ','L','Z' },
 };
+
+/*
+ * 16 byte identity, sent in reply to 'F'.
+ *
+ * The host records it and does not validate it, so the contents are not load
+ * bearing for our tools. Made the model and a version rather than padding, so
+ * anything that does read it gets something meaningful.
+ */
+static const uint8_t cps_identity[16] = {
+    'R','T','-','9','5','0','P','R','O',
+    'V','0','.','1', 0, 0, 0
+};
+
+/*
+ * Session inactivity timeout.
+ *
+ * Without one, a session that fails part way through strands the radio in
+ * whatever state it reached, and every later attempt is misread: the host sends
+ * a fresh handshake, the firmware is still waiting for a key packet and ignores
+ * it, and the host ends up reading leftovers from the previous exchange. That
+ * presented as a wrong ACK byte with no obvious cause and needed a power cycle
+ * to clear.
+ *
+ * A programming session is continuous, so a gap this long means the host has
+ * gone away. Returning to idle makes a retry work without touching the radio.
+ */
+#define CPS_IDLE_TIMEOUT_POLLS  40u    /* about 2 s at TICK_CPS_MS */
+
+static uint16_t cps_quiet_polls;
 
 static uint8_t xor_key[4];
 static uint8_t xor_active;
@@ -241,74 +195,6 @@ static int cps_try_key_exchange(void)
     return 1;
 }
 
-/* Process a received command -------------------------------------- */
-
-static void cps_handle_command(uint8_t cmd, const uint8_t *payload,
-                               uint8_t len)
-{
-    switch (cmd) {
-    case CPS_CMD_READ: {
-        /* payload: [AddrH][AddrM][AddrL][BlockLen] - 3-byte address for 2MB flash.
-         * OEM programming_handler @ 0x08006A68 supports full W25Q16 range. */
-        if (len < 4) break;
-        uint32_t addr = ((uint32_t)payload[0] << 16) |
-                        ((uint32_t)payload[1] << 8) | payload[2];
-        uint8_t  block_len = payload[3];
-        if (block_len > CPS_PACKET_SIZE)
-            block_len = CPS_PACKET_SIZE;
-
-        uint8_t data[CPS_PACKET_SIZE];
-        spi_flash_read(addr, data, block_len);
-        cps_xor(data, block_len);          /* host decrypts with the same key */
-        cps_send_frame(CPS_CMD_READ, data, block_len);
-        break;
-    }
-
-    case CPS_CMD_WRITE: {
-        /* payload: [AddrH][AddrM][AddrL][Data...] - 3-byte address */
-        if (len < 4) break;
-        uint32_t addr = ((uint32_t)payload[0] << 16) |
-                        ((uint32_t)payload[1] << 8) | payload[2];
-        uint16_t data_len = len - 3;
-
-        /* Decrypt in place before committing. payload is the parser's buffer,
-         * not the live receive ring, so this cannot disturb bytes still to be
-         * parsed. */
-        uint8_t plain[CPS_PACKET_SIZE];
-        if (data_len > CPS_PACKET_SIZE)
-            data_len = CPS_PACKET_SIZE;
-        memcpy(plain, &payload[3], data_len);
-        cps_xor(plain, data_len);
-
-        spi_flash_write_page(addr, plain, data_len);
-
-        /* ACK: echo command with zero-length payload */
-        cps_send_frame(CPS_CMD_WRITE, NULL, 0);
-        break;
-    }
-
-    case CPS_CMD_ERASE: {
-        /* payload: [AddrH][AddrM][AddrL] - 3-byte address */
-        if (len < 3) break;
-        uint32_t addr = ((uint32_t)payload[0] << 16) |
-                        ((uint32_t)payload[1] << 8) | payload[2];
-
-        spi_flash_erase_4k(addr);
-
-        cps_send_frame(CPS_CMD_ERASE, NULL, 0);
-        break;
-    }
-
-    case CPS_CMD_READ_END:
-    case CPS_CMD_WRITE_END:
-        /* Session complete - return to idle */
-        cps_state = CPS_STATE_DONE;
-        break;
-
-    default:
-        break;
-    }
-}
 
 /* Public API ------------------------------------------------------ */
 
@@ -322,8 +208,7 @@ void cps_init(void)
 
 int cps_is_active(void)
 {
-    return (cps_state == CPS_STATE_HANDSHAKE ||
-            cps_state == CPS_STATE_TRANSFER);
+    return (cps_state != CPS_STATE_IDLE && cps_state != CPS_STATE_DONE);
 }
 
 int cps_poll(void)
@@ -334,6 +219,8 @@ int cps_poll(void)
      * know which one the host will use. Once a session is running only its own
      * port is read, so a stray byte on the other cannot corrupt a transfer in
      * progress. */
+    uint16_t rx_before = rx_pos;
+
     if (cps_state == CPS_STATE_IDLE || cps_port == UART4) {
         while (uart_cps_rx_available() && rx_pos < sizeof(rx_buf)) {
             int16_t ch = uart_cps_rx_read();
@@ -356,54 +243,188 @@ int cps_poll(void)
         }
     }
 
+    /* Track silence before the state machine, so every state benefits. */
+    uint8_t got_bytes = (rx_pos != rx_before) ? 1u : 0u;
+
+    if (got_bytes) {
+        cps_quiet_polls = 0;
+    } else if (cps_state != CPS_STATE_IDLE && cps_state != CPS_STATE_DONE) {
+        if (++cps_quiet_polls >= CPS_IDLE_TIMEOUT_POLLS) {
+            cps_quiet_polls = 0;
+            cps_state  = CPS_STATE_IDLE;
+            xor_active = 0;
+            rx_pos     = 0;
+            bk4829_write_reg(0, 0x51, 0x0000);   /* unmute: session abandoned */
+            dbg_uart_suppress(0);
+        }
+    }
+
     switch (cps_state) {
-    case CPS_STATE_IDLE:
-        /* Check for handshake bytes arriving on UART4 */
-        if (rx_pos > 0) {
-            handshake_count += rx_pos;
-            rx_pos = 0;
+    case CPS_STATE_IDLE: {
+        /* Match the handshake string rather than counting bytes.
+         *
+         * Counting meant any 14 bytes opened a session, so ordinary traffic on
+         * either port could drop the radio into programming mode. Matching also
+         * lets a handshake that arrives after noise still be found, because a
+         * failed match drops one byte rather than the whole buffer. */
+        static const char handshake[] = "PROGRAMBT9000U";
+        const uint8_t hs_len = (uint8_t)(sizeof(handshake) - 1u);
 
-            if (handshake_count >= CPS_HANDSHAKE_COUNT) {
-                /* Enter programming mode */
-                bk4829_write_reg(0, 0x51, 0x0300);  /* mute RF */
-                cps_state = CPS_STATE_HANDSHAKE;
-                handshake_count = 0;
+        while (rx_pos >= hs_len) {
+            if (memcmp(rx_buf, handshake, hs_len) == 0) {
+                memmove(rx_buf, &rx_buf[hs_len], rx_pos - hs_len);
+                rx_pos -= hs_len;
 
-                /* Send model identification response (12 bytes) */
-                cps_send_frame(CPS_CMD_READ,
-                               (const uint8_t *)model_string, 12);
+                bk4829_write_reg(0, 0x51, 0x0300);   /* mute RF while programming */
+                dbg_uart_suppress(1);                /* stop debug corrupting UART4 */
+
+                uint8_t ack = 0x06u;
+                uart_send_buf(cps_port, &ack, 1);
+                cps_state = CPS_STATE_WANT_F;
+                break;
+            }
+            memmove(rx_buf, &rx_buf[1], rx_pos - 1u);
+            rx_pos--;
+        }
+        break;
+    }
+
+    case CPS_STATE_WANT_F:
+        if (rx_pos >= 1u) {
+            uint8_t c = rx_buf[0];
+            memmove(rx_buf, &rx_buf[1], rx_pos - 1u);
+            rx_pos--;
+            if (c == 'F') {
+                uart_send_buf(cps_port, cps_identity, sizeof(cps_identity));
+                cps_state = CPS_STATE_WANT_M;
             }
         }
         break;
 
-    case CPS_STATE_HANDSHAKE:
-        /* The key exchange arrives here, immediately after the model reply, and
-         * is NOT a framed command -- it is 25 raw bytes answered with one raw
-         * ACK. Handing it to the frame parser instead is what left a session
-         * stalled one step past the model. */
+    case CPS_STATE_WANT_M:
+        if (rx_pos >= 1u) {
+            uint8_t c = rx_buf[0];
+            memmove(rx_buf, &rx_buf[1], rx_pos - 1u);
+            rx_pos--;
+            if (c == 'M') {
+                uart_send_buf(cps_port, (const uint8_t *)model_string, 12);
+                cps_state = CPS_STATE_WANT_KEY;
+            }
+        }
+        break;
+
+    case CPS_STATE_WANT_KEY:
         if (cps_try_key_exchange())
             cps_state = CPS_STATE_TRANSFER;
-
-        /* Stay in HANDSHAKE until it arrives, so a slow host is not treated as
-         * having skipped it. A host that never sends one simply never
-         * progresses, rather than corrupting a transfer with a wrong key. */
-        if (cps_state != CPS_STATE_TRANSFER)
-            break;
-        /* fall through */
+        break;
 
     case CPS_STATE_TRANSFER: {
-        uint8_t cmd, payload[CPS_PACKET_SIZE], payload_len;
-        while (cps_try_parse_frame(&cmd, payload, &payload_len)) {
-            cps_handle_command(cmd, payload, payload_len);
+        /*
+         * The real command layer, which is not framed.
+         *
+         * Our implementation invented a 0xA5 header, padding and a CRC around
+         * every reply. Nothing on the host side ever expected that, so the first
+         * read after a successful handshake failed on the command byte. The
+         * actual protocol is bare:
+         *
+         *   read   in  {0x52, ah, am, al, len}
+         *          out {0x52, ah, am, al, len, data[len]}
+         *   write  in  {0x57, ah, am, al, len, data[len]}
+         *          out {0x06}
+         *   end    in  {0x45}
+         *
+         * The address is three bytes rather than two. Two only reaches 64 KB,
+         * and this flash is 4 MB, so the splash at 0x090000 and the fonts would
+         * be unaddressable. cps_flash.py sends three to match.
+         */
+        while (rx_pos > 0) {
+            uint8_t op = rx_buf[0];
+
+            if (op == CPS_CMD_TERMINATE) {
+                memmove(rx_buf, &rx_buf[1], rx_pos - 1u);
+                rx_pos--;
+                cps_state = CPS_STATE_DONE;
+                break;
+            }
+
+            if (op == CPS_CMD_READ) {
+                if (rx_pos < 5u)
+                    break;                      /* wait for the whole header */
+
+                uint32_t addr = ((uint32_t)rx_buf[1] << 16) |
+                                ((uint32_t)rx_buf[2] << 8) | rx_buf[3];
+                uint8_t  len  = rx_buf[4];
+                if (len > CPS_PACKET_SIZE)
+                    len = CPS_PACKET_SIZE;
+
+                uint8_t out[5 + CPS_PACKET_SIZE];
+                out[0] = CPS_CMD_READ;
+                out[1] = rx_buf[1];
+                out[2] = rx_buf[2];
+                out[3] = rx_buf[3];
+                out[4] = len;
+                spi_flash_read(addr, &out[5], len);
+                cps_xor(&out[5], len);          /* host decrypts with the key */
+                uart_send_buf(cps_port, out, (uint16_t)(5u + len));
+
+                memmove(rx_buf, &rx_buf[5], rx_pos - 5u);
+                rx_pos -= 5u;
+                continue;
+            }
+
+            if (op == CPS_CMD_WRITE) {
+                if (rx_pos < 5u)
+                    break;
+                uint8_t len = rx_buf[4];
+                if (len > CPS_PACKET_SIZE)
+                    len = CPS_PACKET_SIZE;
+                if (rx_pos < (uint16_t)(5u + len))
+                    break;                      /* payload still arriving */
+
+                uint32_t addr = ((uint32_t)rx_buf[1] << 16) |
+                                ((uint32_t)rx_buf[2] << 8) | rx_buf[3];
+
+                uint8_t plain[CPS_PACKET_SIZE];
+                memcpy(plain, &rx_buf[5], len);
+                cps_xor(plain, len);
+                spi_flash_write_page(addr, plain, len);
+
+                uint8_t ack = 0x06u;
+                uart_send_buf(cps_port, &ack, 1);
+
+                memmove(rx_buf, &rx_buf[5 + len], rx_pos - (5u + len));
+                rx_pos -= (uint16_t)(5u + len);
+                continue;
+            }
+
+            if (op == CPS_CMD_ERASE) {
+                if (rx_pos < 4u)
+                    break;
+                uint32_t addr = ((uint32_t)rx_buf[1] << 16) |
+                                ((uint32_t)rx_buf[2] << 8) | rx_buf[3];
+                spi_flash_erase_4k(addr);
+
+                uint8_t ack = 0x06u;
+                uart_send_buf(cps_port, &ack, 1);
+
+                memmove(rx_buf, &rx_buf[4], rx_pos - 4u);
+                rx_pos -= 4u;
+                continue;
+            }
+
+            /* Unknown byte: drop it rather than stall forever on it. */
+            memmove(rx_buf, &rx_buf[1], rx_pos - 1u);
+            rx_pos--;
         }
         break;
     }
 
     case CPS_STATE_DONE:
-        /* Restore normal operation - unmute RF that was muted at session start.
-         * OEM CPS handler (@ 0x08006A68) restores RF on session end. */
-        bk4829_write_reg(0, 0x51, 0x0000);  /* unmute RF */
+        /* Restore normal operation: unmute the RF muted at session start. */
+        bk4829_write_reg(0, 0x51, 0x0000);
+        dbg_uart_suppress(0);
         cps_state = CPS_STATE_IDLE;
+        xor_active = 0;
         rx_pos = 0;
         return 0;
     }

@@ -44,7 +44,16 @@ except ImportError:
 
 
 # Protocol constants
-HANDSHAKE_STRING = b"PROGRAMBT9000U"
+# The soft update trigger, distinct from the CPS handshake.
+#
+# Both used to be "PROGRAMBT9000U". With CPS implemented, both subsystems
+# answered it and the radio emitted two ACKs, shifting every subsequent CPS
+# reply by a byte. CPS keeps the standard string because the vendor's tools and
+# CHIRP rely on it; this one is ours and carries a suffix.
+#
+# The bootloader itself still uses the plain string -- it is not our code and
+# does not run CPS -- so --ptt entry is unaffected.
+HANDSHAKE_STRING = b"PROGRAMBT9000U-FWUP"
 UPDATE_STRING    = b"UPDATE"
 ACK_BYTE         = 0x06
 HEADER           = 0xAA

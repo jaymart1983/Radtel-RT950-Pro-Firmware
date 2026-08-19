@@ -270,24 +270,31 @@ class RT950CPS:
         if length > BLOCK_SIZE:
             length = BLOCK_SIZE
 
-        cmd = bytes([CMD_READ, (addr >> 8) & 0xFF, addr & 0xFF, length])
+        # Three byte address, not two.
+        #
+        # Two only reaches 64 KB and this flash is 4 MB, so the splash at
+        # 0x090000 and the fonts were unaddressable -- an address above 0xFFFF
+        # silently truncated and read or wrote the wrong place entirely, which
+        # is far worse than failing.
+        cmd = bytes([CMD_READ, (addr >> 16) & 0xFF,
+                     (addr >> 8) & 0xFF, addr & 0xFF, length])
         self.ser.write(cmd)
 
-        # Read response header (4 bytes) + data
-        resp = self._read_exact(4 + length, f"read @0x{addr:04X}")
+        # Response echoes the 5 byte header, then the data
+        resp = self._read_exact(5 + length, f"read @0x{addr:06X}")
 
         # Verify echo
         if resp[0] != CMD_READ:
             raise RuntimeError(
                 f"Read response cmd mismatch: 0x{resp[0]:02X} != 0x{CMD_READ:02X}"
             )
-        resp_addr = (resp[1] << 8) | resp[2]
+        resp_addr = (resp[1] << 16) | (resp[2] << 8) | resp[3]
         if resp_addr != addr:
             raise RuntimeError(
                 f"Read response addr mismatch: 0x{resp_addr:04X} != 0x{addr:04X}"
             )
 
-        raw_data = resp[4:]
+        raw_data = resp[5:]
 
         # Decrypt if encryption is active
         if self.xor_key:
@@ -307,7 +314,8 @@ class RT950CPS:
         # Encrypt data
         enc_data = xor_encrypt(data, self.xor_key) if self.xor_key else data
 
-        cmd = bytes([CMD_WRITE, (addr >> 8) & 0xFF, addr & 0xFF, length])
+        cmd = bytes([CMD_WRITE, (addr >> 16) & 0xFF,
+                     (addr >> 8) & 0xFF, addr & 0xFF, length])
         self.ser.write(cmd + enc_data)
 
         # Wait for ACK

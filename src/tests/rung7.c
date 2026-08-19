@@ -45,6 +45,7 @@
 #include "app/backlight.h"
 #include "app/rxgate.h"
 #include "app/power.h"
+#include "app/splash.h"
 #include "drivers/gpio.h"
 #include "rt950_pinmap.h"
 #include "app/keypad.h"
@@ -606,6 +607,14 @@ static void item_activate(void)
 void rung7_init(void)
 {
     bot_sel = 0; expanded = 0; item_sel = 0;
+
+    /* Boot image, held long enough to be read.
+     *
+     * Also buys the settle time the OEM gets from its own "loading" screen. The
+     * radio reaching a drawn UI in a fraction of the OEM's boot is what exposed
+     * the power-on audio transient, and a splash is the natural place to absorb
+     * it rather than a bare delay. */
+    splash_show_with_delay(1500);
 
     channel_init();
     vfo_load_all();
