@@ -175,7 +175,32 @@ static settings_t cfg = { .squelch = 5, .backlight_idx = 1, .wide = 0 };
  * Left and Right rather than opened, so nothing is ever more than one press
  * from being visible.
  */
-enum { M_SQUELCH = 0, M_TONE, M_BANDWIDTH, M_BACKLIGHT, M_SYSTEM, M_COUNT };
+enum { M_SQUELCH = 0, M_TONE, M_BANDWIDTH, M_STEP, M_BACKLIGHT, M_SYSTEM, M_COUNT };
+
+/*
+ * VFO tuning step.
+ *
+ * The usual channel spacings, smallest first. 12.5 kHz is the default because
+ * it is the narrow spacing this radio's channels mostly use, so stepping lands
+ * on real channel frequencies rather than between them.
+ */
+static const uint32_t step_hz_table[] = {
+    2500u, 5000u, 6250u, 10000u, 12500u, 25000u, 50000u,
+};
+#define STEP_COUNT (sizeof(step_hz_table)/sizeof(step_hz_table[0]))
+static uint8_t step_idx = 4;            /* 12.5 kHz */
+
+/*
+ * Receive tuning limits.
+ *
+ * Clamped rather than allowed to wrap, so holding a key cannot walk the
+ * synthesiser somewhere it will not lock and leave a dead radio with no
+ * indication why. These bounds are deliberately generous: this is receive only,
+ * and rung 7 never keys the transmitter, so they are about staying inside what
+ * the chip can tune rather than about band edges.
+ */
+#define VFO_MIN_HZ   108000000ul
+#define VFO_MAX_HZ   520000000ul
 
 enum { SYS_MENU = 0, SYS_LOCK, SYS_SCAN, SYS_COUNT };
 
@@ -320,6 +345,37 @@ static void tune_current(void)
 
 /* ---- drawing ---- */
 
+/*
+ * One place that moves the radio, whichever mode it is in.
+ *
+ * In memory it walks channels; in VFO it moves the frequency by the selected
+ * step. Both were previously handled at each call site, which is how VFO ended
+ * up changing a channel number nothing was displaying.
+ */
+static void tune_step(int8_t dir)
+{
+    if (op_mode == MODE_MEM) {
+        if (dir > 0 && cur_ch < CHANNEL_COUNT) cur_ch++;
+        if (dir < 0 && cur_ch > 1)             cur_ch--;
+        return;
+    }
+
+    uint32_t step = step_hz_table[step_idx];
+    uint32_t hz   = vfo_hz[vfo_idx];
+
+    if (hz == 0)
+        hz = VFO_MIN_HZ;                /* nothing stored: start somewhere real */
+
+    if (dir > 0) {
+        hz = (hz + step > VFO_MAX_HZ) ? VFO_MAX_HZ : hz + step;
+    } else {
+        hz = (hz < VFO_MIN_HZ + step) ? VFO_MIN_HZ : hz - step;
+    }
+
+    vfo_hz[vfo_idx] = hz;
+    tune_current();                     /* redraw and retune immediately */
+}
+
 static void draw_channel_header(void)
 {
     char buf[32], num[12];
@@ -461,6 +517,18 @@ static void draw_menu(void)
                 i = str_put(buf, i, num);
             }
             break;
+        case M_STEP:
+            if (step_hz_table[step_idx] >= 1000u) {
+                u32_str(step_hz_table[step_idx] / 1000u, num);
+                i = str_put(buf, i, num);
+                if (step_hz_table[step_idx] % 1000u) {
+                    buf[i++] = '.';
+                    u32_str((step_hz_table[step_idx] % 1000u) / 100u, num);
+                    i = str_put(buf, i, num);
+                }
+                i = str_put(buf, i, "k");
+            }
+            break;
         case M_SYSTEM:
             /* The system row shows its items inline and steps with Left and
              * Right, so nothing is hidden behind another press. */
@@ -512,6 +580,9 @@ static void menu_step_value(void)
         break;
     case M_TONE:
         tone_idx = (uint8_t)((tone_idx + 1u) % TONE_COUNT);
+        break;
+    case M_STEP:
+        step_idx = (uint8_t)((step_idx + 1u) % STEP_COUNT);
         break;
     case M_SYSTEM:
         /* OK acts on whichever system item is selected. */
@@ -642,8 +713,7 @@ void rung7_display(void)
                     menu_sel = (uint8_t)((menu_sel + M_COUNT + d) % M_COUNT);
                     draw_menu();
                 } else {
-                    if (d > 0 && cur_ch < CHANNEL_COUNT) cur_ch++;
-                    if (d < 0 && cur_ch > 1)             cur_ch--;
+                    tune_step(d);
                 }
                 break;
             }
@@ -662,8 +732,7 @@ void rung7_display(void)
                 menu_sel = (uint8_t)((menu_sel + M_COUNT + dir) % M_COUNT);
                 draw_menu();
             } else {
-                if (dir > 0 && cur_ch < CHANNEL_COUNT) cur_ch++;
-                if (dir < 0 && cur_ch > 1)             cur_ch--;
+                tune_step(dir);
             }
             break;
         }
