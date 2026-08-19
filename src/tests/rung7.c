@@ -610,11 +610,11 @@ void rung7_init(void)
 
     /* Boot image, held long enough to be read.
      *
-     * Also buys the settle time the OEM gets from its own "loading" screen. The
-     * radio reaching a drawn UI in a fraction of the OEM's boot is what exposed
-     * the power-on audio transient, and a splash is the natural place to absorb
-     * it rather than a bare delay. */
-    splash_show_with_delay(1500);
+     * The hold is short. It once doubled as settle time for the power-on audio
+     * transient, but that is fixed properly now -- nothing unmutes during boot
+     * and the gate waits for a settled receiver -- so the splash no longer has
+     * to pad the boot to hide anything. */
+    splash_show_with_delay(600);
 
     channel_init();
     vfo_load_all();

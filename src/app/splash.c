@@ -17,7 +17,12 @@
 
 extern void delay_ms(uint32_t ms);
 
-#define SPLASH_DEFAULT_DELAY_MS  1000
+/* How long the image is held once painted.
+ *
+ * Short: the streaming itself already takes a moment, so the image is on screen
+ * for longer than this number suggests. It exists to stop the splash flicking
+ * past, not to pad the boot. */
+#define SPLASH_DEFAULT_DELAY_MS  600
 #define SPLASH_ROW_BYTES         (LCD_WIDTH * 2)   /* 240 px x 2 B = 480 B */
 
 /* Static row buffer - avoids large stack allocation */
@@ -128,6 +133,20 @@ void splash_show_with_delay(uint16_t ms)
      */
     splash_caption();
 
+    /*
+     * Light the panel here, not after the image.
+     *
+     * lcd_init() has already cleared to black, so at this point the screen
+     * holds exactly black plus the caption -- nothing stale. Waiting for the
+     * image to finish streaming means waiting for 76,800 pixels written a byte
+     * at a time, which is most of the delay before anything appears.
+     *
+     * So the sequence is: clear, caption, light, then stream the picture in
+     * behind it. Nothing stale is ever revealed and the screen comes alive
+     * almost immediately.
+     */
+    lcd_backlight_on();
+
     lcd_set_window(0, 0, LCD_WIDTH - 1, LCD_HEIGHT - 1);
     lcd_gram_write();
 
@@ -143,10 +162,6 @@ void splash_show_with_delay(uint16_t ms)
     }
 
     splash_caption();
-
-    /* Painted: now it is safe to light the panel. Nothing stale can be seen,
-     * because the first thing the backlight ever reveals is this image. */
-    lcd_backlight_on();
 
     /* Hold splash on screen for the requested duration */
     uint16_t hold = (ms == 0) ? SPLASH_DEFAULT_DELAY_MS : ms;
