@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""
+Convert an image into the boot splash the firmware expects.
+
+The splash is not a file the radio parses. splash.c streams raw pixels straight
+from SPI flash to the LCD, one row at a time, so what it needs is exactly
+240 x 320 pixels of big-endian RGB565 and nothing else: no header, no palette,
+no compression. 153,600 bytes, at FLASH_ADDR_SPLASH (0x090000).
+
+FITTING RATHER THAN STRETCHING
+
+Source art is rarely 3:4. Stretching to fit distorts a logo, which is the one
+thing a boot screen must not do, so this scales to fit inside the panel and
+pads the remainder with a background colour sampled from the image's own
+corners. That keeps the padding invisible on artwork that already has a flat
+background, which is the common case.
+
+BYTE ORDER
+
+The LCD takes RGB565 most significant byte first. Getting this wrong does not
+fail loudly, it produces a picture with plausible shapes in wrong colours,
+which is easy to mistake for a bad conversion of the source. Written out
+explicitly for that reason.
+
+USAGE
+    python3 tools/make_splash.py boot-image.png splash.bin
+    python3 tools/make_splash.py boot-image.png splash.bin --preview check.png
+"""
+
+import sys
+
+try:
+    from PIL import Image
+except ImportError:
+    sys.exit("pillow is required:  python3 -m pip install --user pillow")
+
+WIDTH, HEIGHT = 240, 320
+
+
+def background_colour(img):
+    """The most common colour around the border.
+
+    Averaging the four corners was tried first and gives grey on artwork with a
+    light outline, because an average of black and white is neither. The mode of
+    the whole border is what "the background" actually means, and it lands
+    exactly on the real colour for flat-backed art.
+    """
+    w, h = img.size
+    edge = []
+    for x in range(w):
+        edge.append(img.getpixel((x, 0)))
+        edge.append(img.getpixel((x, h - 1)))
+    for y in range(h):
+        edge.append(img.getpixel((0, y)))
+        edge.append(img.getpixel((w - 1, y)))
+
+    counts = {}
+    for px in edge:
+        counts[px[:3]] = counts.get(px[:3], 0) + 1
+    return max(counts.items(), key=lambda kv: kv[1])[0]
+
+
+def to_rgb565_be(img):
+    out = bytearray()
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            r, g, b = img.getpixel((x, y))[:3]
+            v = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+            out.append((v >> 8) & 0xFF)      # MSB first
+            out.append(v & 0xFF)
+    return bytes(out)
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    src, dst = sys.argv[1], sys.argv[2]
+
+    img = Image.open(src).convert("RGB")
+    print(f"source: {img.size[0]}x{img.size[1]}")
+
+    scale = min(WIDTH / img.size[0], HEIGHT / img.size[1])
+    new = (max(1, int(img.size[0] * scale)), max(1, int(img.size[1] * scale)))
+    fitted = img.resize(new, Image.LANCZOS)
+
+    canvas = Image.new("RGB", (WIDTH, HEIGHT), background_colour(img))
+    canvas.paste(fitted, ((WIDTH - new[0]) // 2, (HEIGHT - new[1]) // 2))
+
+    raw = to_rgb565_be(canvas)
+    assert len(raw) == WIDTH * HEIGHT * 2, len(raw)
+    with open(dst, "wb") as f:
+        f.write(raw)
+
+    print(f"fitted to {new[0]}x{new[1]} on a {WIDTH}x{HEIGHT} canvas")
+    print(f"wrote {dst}: {len(raw)} bytes of big-endian RGB565")
+
+    if "--preview" in sys.argv:
+        out = sys.argv[sys.argv.index("--preview") + 1]
+        # Round-trip through RGB565 so the preview shows the real colour depth,
+        # not the source. A 24-bit preview would hide banding the radio will show.
+        prev = Image.new("RGB", (WIDTH, HEIGHT))
+        for y in range(HEIGHT):
+            for x in range(WIDTH):
+                i = (y * WIDTH + x) * 2
+                v = (raw[i] << 8) | raw[i + 1]
+                prev.putpixel((x, y), (((v >> 11) & 0x1F) << 3,
+                                       ((v >> 5) & 0x3F) << 2,
+                                       (v & 0x1F) << 3))
+        prev.save(out)
+        print(f"preview: {out} (round-tripped through RGB565)")
+
+
+if __name__ == "__main__":
+    main()
