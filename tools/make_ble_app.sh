@@ -25,6 +25,22 @@
 # Granting the permission itself still needs a human: look for "BLEPython"
 # under System Settings > Privacy & Security > Bluetooth.
 #
+# IF LAUNCHING SUDDENLY FAILS WITH -1712
+#
+# open -a can start returning error -1712, a LaunchServices timeout, after the
+# bundle has been launched many times in a session. The bundle is fine: its
+# interpreter still runs when executed directly, and the tools still import.
+# LaunchServices has simply wedged on that bundle identity.
+#
+# Rebuilding in place does NOT clear it, and neither does lsregister -f. What
+# does is a bundle under a different name:
+#
+#   sh tools/make_ble_app.sh ~/.rt950/alt
+#   mv ~/.rt950/alt/BLEPython.app ~/.rt950/alt/RT950BLE.app
+#
+# Worth knowing before concluding the machine needs a restart, which is what it
+# looks like from the error alone.
+#
 # USAGE
 #   sh tools/make_ble_app.sh [dest-dir]           # build it
 #   open -a <dest>/BLEPython.app --args script.py # run something with it
