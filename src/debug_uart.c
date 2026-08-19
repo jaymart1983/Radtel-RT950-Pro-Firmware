@@ -69,7 +69,16 @@ void dbg_uart_suppress(uint8_t on)
 static void dbg_putc(char c)
 {
     if (dbg_uart4_quiet) {
-        dbg_putc_bt(c);          /* still visible over Bluetooth */
+        /* Silent on BOTH ports, not just the cable.
+         *
+         * The first version kept the Bluetooth mirror running so a session
+         * could be watched. That is wrong: the mirror writes to USART1, which
+         * is the port a Bluetooth CPS session is using, so it corrupted exactly
+         * the transfer it was meant to observe. A write failed part way through
+         * with 0x5B, the '[' of a log line.
+         *
+         * Debug output and a programming session cannot share a wire, and the
+         * session owns it. */
         return;
     }
 
