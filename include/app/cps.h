@@ -51,7 +51,10 @@ typedef enum {
 #define CPS_CMD_WRITE       0x57  /* 'W' - CPS sends data */
 #define CPS_CMD_READ_END    0x54  /* 'T' - read session complete */
 #define CPS_CMD_WRITE_END   0x58  /* 'X' - write session complete */
-#define CPS_CMD_ERASE       0x45  /* 'E' - erase flash block */
+/* NOTE: there is no erase command. 0x45 is the session terminator, and this
+ * constant used to duplicate it, so an erase could never have been dispatched
+ * even if the host sent one. The host does not: the radio erases each 4 KB
+ * sector itself, the first time a write touches it. */
 
 /* Frame constants */
 #define CPS_FRAME_HEADER    0xA5

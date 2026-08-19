@@ -10,6 +10,7 @@
  */
 
 #include "app/splash.h"
+#include "app/font.h"
 #include "drivers/lcd.h"
 #include "drivers/spi.h"
 #include "drivers/flash_layout.h"
@@ -110,6 +111,29 @@ void splash_show_with_delay(uint16_t ms)
         splash_stream_rle(len);
     } else {
         splash_stream_raw();
+    }
+
+    /*
+     * Caption over the image.
+     *
+     * Drawn after the picture so it sits on top, and with a black background
+     * because the artwork's own background is black -- a caption with a
+     * contrasting box behind it would look pasted on.
+     *
+     * Centred by measurement rather than by a guessed offset: the large face is
+     * 13 px wide, so the string is placed from the middle of the panel less half
+     * its rendered width. Hardcoding an x would drift the moment the text or the
+     * font changes.
+     */
+    {
+        static const char caption[] = "LOADING";
+        const uint16_t glyph_w = 13u;
+        uint16_t text_w = (uint16_t)((sizeof(caption) - 1u) * glyph_w);
+        uint16_t x = (uint16_t)((LCD_WIDTH > text_w)
+                                ? ((LCD_WIDTH - text_w) / 2u) : 0u);
+
+        font_draw_string(FONT_LARGE, x, (uint16_t)(LCD_HEIGHT / 2u - 12u),
+                         caption, 0xFFFF, 0x0000);
     }
 
     /* Hold splash on screen for the requested duration */

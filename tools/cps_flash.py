@@ -446,8 +446,10 @@ def cmd_read(args):
         addr = parse_int(args.addr)
         length = parse_int(args.length)
 
-    if addr < 0 or addr > 0xFFFF:
-        print(f"Error: address 0x{addr:04X} out of range (0x0000-0xFFFF)",
+    # 4 MB part, and the address is three bytes on the wire. The old 16 bit
+    # limit made the splash, the fonts and the resource archive unreachable.
+    if addr < 0 or addr > 0x3FFFFF:
+        print(f"Error: address 0x{addr:06X} out of range (0x000000-0x3FFFFF)",
               file=sys.stderr)
         sys.exit(1)
 

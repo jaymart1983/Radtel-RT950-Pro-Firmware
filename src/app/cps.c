@@ -384,6 +384,27 @@ int cps_poll(void)
                 uint32_t addr = ((uint32_t)rx_buf[1] << 16) |
                                 ((uint32_t)rx_buf[2] << 8) | rx_buf[3];
 
+                /*
+                 * Erase the sector the first time a write lands in it.
+                 *
+                 * Flash writes can only clear bits, so writing over existing
+                 * data ANDs with it rather than replacing it. That is exactly
+                 * what happened with the boot splash: the write reported
+                 * success, the data was silently combined with the image
+                 * already there, and the radio still showed the old picture.
+                 *
+                 * The host never sends an erase -- there is no such command --
+                 * so the radio has to do it. Tracking the last sector erased
+                 * means a sequential write erases each sector once, on entry,
+                 * rather than repeatedly or not at all.
+                 */
+                static uint32_t last_erased = 0xFFFFFFFFu;
+                uint32_t sector = addr & ~0xFFFu;
+                if (sector != last_erased) {
+                    spi_flash_erase_4k(sector);
+                    last_erased = sector;
+                }
+
                 uint8_t plain[CPS_PACKET_SIZE];
                 memcpy(plain, &rx_buf[5], len);
                 cps_xor(plain, len);
@@ -397,7 +418,7 @@ int cps_poll(void)
                 continue;
             }
 
-            if (op == CPS_CMD_ERASE) {
+            if (0) {   /* no erase command exists; see cps.h */
                 if (rx_pos < 4u)
                     break;
                 uint32_t addr = ((uint32_t)rx_buf[1] << 16) |

@@ -514,6 +514,19 @@ void lcd_init(void)
     lcd_write_command(0x29);
     delay_ms(20);
 
+    /*
+     * Clear to black BEFORE the backlight comes on.
+     *
+     * The controller's memory is undefined at power up, so switching the panel
+     * and backlight on without clearing shows whatever noise is in it. That is
+     * the blue wash seen for an instant before the boot image appears, and it is
+     * also why a stray line can survive at the very bottom: any row nothing
+     * subsequently paints keeps that noise.
+     *
+     * Clearing first costs one full frame write at boot and removes both.
+     */
+    lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);
+
     /* Turn on backlight */
     lcd_backlight_on();
 }
