@@ -96,9 +96,37 @@ static void splash_stream_rle(uint32_t payload_bytes)
     }
 }
 
+/*
+ * Centred by measurement rather than a guessed offset, so it stays centred if
+ * the text or the font changes. Black background to match the artwork: a
+ * contrasting box behind it would look pasted on.
+ */
+static void splash_caption(void)
+{
+    static const char caption[] = "LOADING";
+    const uint16_t glyph_w = 13u;
+    uint16_t text_w = (uint16_t)((sizeof(caption) - 1u) * glyph_w);
+    uint16_t x = (uint16_t)((LCD_WIDTH > text_w)
+                            ? ((LCD_WIDTH - text_w) / 2u) : 0u);
+
+    font_draw_string(FONT_LARGE, x, (uint16_t)(LCD_HEIGHT / 2u - 12u),
+                     caption, 0xFFFF, 0x0000);
+}
+
 void splash_show_with_delay(uint16_t ms)
 {
     uint8_t hdr[SPLASH_HDR_LEN];
+
+    /*
+     * Caption first, before the image.
+     *
+     * Streaming 76,800 pixels a byte at a time takes long enough to notice, so
+     * a caption drawn afterwards appears late -- which is the opposite of what
+     * a "loading" message is for. Drawing it first means it is on screen
+     * immediately, the image wipes in behind it, and it is redrawn at the end so
+     * it survives.
+     */
+    splash_caption();
 
     lcd_set_window(0, 0, LCD_WIDTH - 1, LCD_HEIGHT - 1);
     lcd_gram_write();
@@ -114,28 +142,7 @@ void splash_show_with_delay(uint16_t ms)
         splash_stream_raw();
     }
 
-    /*
-     * Caption over the image.
-     *
-     * Drawn after the picture so it sits on top, and with a black background
-     * because the artwork's own background is black -- a caption with a
-     * contrasting box behind it would look pasted on.
-     *
-     * Centred by measurement rather than by a guessed offset: the large face is
-     * 13 px wide, so the string is placed from the middle of the panel less half
-     * its rendered width. Hardcoding an x would drift the moment the text or the
-     * font changes.
-     */
-    {
-        static const char caption[] = "LOADING";
-        const uint16_t glyph_w = 13u;
-        uint16_t text_w = (uint16_t)((sizeof(caption) - 1u) * glyph_w);
-        uint16_t x = (uint16_t)((LCD_WIDTH > text_w)
-                                ? ((LCD_WIDTH - text_w) / 2u) : 0u);
-
-        font_draw_string(FONT_LARGE, x, (uint16_t)(LCD_HEIGHT / 2u - 12u),
-                         caption, 0xFFFF, 0x0000);
-    }
+    splash_caption();
 
     /* Hold splash on screen for the requested duration */
     uint16_t hold = (ms == 0) ? SPLASH_DEFAULT_DELAY_MS : ms;
