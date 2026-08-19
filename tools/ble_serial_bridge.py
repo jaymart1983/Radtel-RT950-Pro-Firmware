@@ -69,7 +69,6 @@ async def bridge(address):
 
         await client.start_notify(data_uuid, on_notify)
 
-        loop = asyncio.get_event_loop()
         while True:
             try:
                 data = os.read(master, 4096)
@@ -84,7 +83,6 @@ async def bridge(address):
                                              response=False)
                 await asyncio.sleep(PACE)
             await asyncio.sleep(0)
-            del loop
 
 
 def main():
