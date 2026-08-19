@@ -14,8 +14,13 @@ Rather than teach every tool about BLE, this creates a pseudo-terminal and
 forwards bytes between it and the radio. Anything that can open /dev/ttys00N
 then works unmodified, including CHIRP.
 
-    python3 tools/ble_serial_bridge.py <address>
+    python3 tools/ble_serial_bridge.py <address> [seconds]
     -> /dev/ttys004        point CHIRP or cps_flash.py at this
+
+It exits after the given time, default 300 seconds. That is deliberate: an
+earlier version ran forever, so every launch left a process alive, and enough of
+them wedges LaunchServices into refusing to start the bundle at all with error
+-1712. A bridge that ends on its own cannot accumulate.
 
 WHAT IT DOES NOT DO
 
@@ -36,6 +41,8 @@ import asyncio
 import os
 import pty
 import sys
+import termios
+import tty
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -50,8 +57,24 @@ from firmware_upload_ble import (                      # noqa: E402
 )
 
 
-async def bridge(address):
+async def bridge(address, seconds):
     master, slave = pty.openpty()
+
+    # RAW MODE, both ends. Without this the terminal line discipline echoes
+    # everything the host writes straight back to it, so the host reads its own
+    # transmission as if it were the radio's reply. It shows up as a protocol
+    # error rather than an echo: the CPS key exchange failed with "expected ACK,
+    # got 0x44", and 0x44 is the 'D' of the "SEND" packet coming back.
+    #
+    # Raw also stops NL/CR translation, which would silently corrupt binary
+    # flash data, and turns off canonical mode so bytes are not held until a
+    # newline arrives.
+    for fd in (master, slave):
+        tty.setraw(fd)
+        attrs = termios.tcgetattr(fd)
+        attrs[3] &= ~(termios.ECHO | termios.ECHONL | termios.ICANON)
+        termios.tcsetattr(fd, termios.TCSANOW, attrs)
+
     os.set_blocking(master, False)
     print(f"serial port: {os.ttyname(slave)}", flush=True)
 
@@ -69,7 +92,8 @@ async def bridge(address):
 
         await client.start_notify(data_uuid, on_notify)
 
-        while True:
+        deadline = asyncio.get_event_loop().time() + seconds
+        while asyncio.get_event_loop().time() < deadline:
             try:
                 data = os.read(master, 4096)
             except BlockingIOError:
@@ -84,6 +108,8 @@ async def bridge(address):
                 await asyncio.sleep(PACE)
             await asyncio.sleep(0)
 
+        print("bridge time limit reached, exiting", flush=True)
+
 
 def main():
     if len(sys.argv) < 2:
@@ -94,7 +120,8 @@ def main():
         f = open(path, "w", buffering=1)
         sys.stdout = sys.stderr = f
     try:
-        asyncio.run(bridge(sys.argv[1]))
+        seconds = float(sys.argv[2]) if len(sys.argv) > 2 else 300.0
+        asyncio.run(bridge(sys.argv[1], seconds))
     except Exception as exc:                            # noqa: BLE001
         print(f"failed: {exc!r}")
 
