@@ -44,7 +44,7 @@ USAGE
 import sys
 
 try:
-    from PIL import Image
+    from PIL import Image, ImageDraw, ImageFont
 except ImportError:
     sys.exit("pillow is required:  python3 -m pip install --user pillow")
 
@@ -121,6 +121,36 @@ def main():
 
     canvas = Image.new("RGB", (WIDTH, HEIGHT), background_colour(img))
     canvas.paste(fitted, ((WIDTH - new[0]) // 2, (HEIGHT - new[1]) // 2))
+
+    if "--caption" in sys.argv:
+        # Baked into the picture rather than drawn by the firmware.
+        #
+        # The firmware used to draw this over the image at boot, and that was
+        # what produced the ghost: rendering text writes a black background
+        # behind its glyphs, so it painted the panel in the same window the
+        # image was about to stream into, and the image then wiped over it.
+        #
+        # Baking it in means it arrives as part of the single image write. One
+        # thing touches the panel instead of two, it appears exactly when the
+        # picture does, and there is nothing to overwrite it.
+        text = sys.argv[sys.argv.index("--caption") + 1]
+        draw = ImageDraw.Draw(canvas)
+        font = None
+        for path in ("/System/Library/Fonts/Helvetica.ttc",
+                     "/System/Library/Fonts/Supplemental/Arial.ttf"):
+            try:
+                font = ImageFont.truetype(path, 28)
+                break
+            except OSError:
+                continue
+        if font is None:
+            font = ImageFont.load_default()
+
+        box = draw.textbbox((0, 0), text, font=font)
+        tw, th = box[2] - box[0], box[3] - box[1]
+        draw.text(((WIDTH - tw) // 2 - box[0], (HEIGHT - th) // 2 - box[1]),
+                  text, fill=(255, 255, 255), font=font)
+        print(f"caption baked in: {text!r}")
 
     if "--twotone" in sys.argv:
         canvas = canvas.convert("L").point(

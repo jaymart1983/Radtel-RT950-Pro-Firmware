@@ -108,7 +108,7 @@ static void splash_stream_rle(uint32_t payload_bytes)
  * the text or the font changes. Black background to match the artwork: a
  * contrasting box behind it would look pasted on.
  */
-static void splash_caption(void)
+__attribute__((unused)) static void splash_caption(void)
 {
     static const char caption[] = "LOADING";
     const uint16_t glyph_w = 13u;
@@ -125,15 +125,12 @@ void splash_show_with_delay(uint16_t ms)
     uint8_t hdr[SPLASH_HDR_LEN];
 
     /*
-     * Caption first, before the image.
+     * No caption, for now.
      *
-     * Streaming 76,800 pixels a byte at a time takes long enough to notice, so
-     * a caption drawn afterwards appears late -- which is the opposite of what
-     * a "loading" message is for. Drawing it first means it is on screen
-     * immediately, the image wipes in behind it, and it is redrawn at the end so
-     * it survives.
+     * Removed to see the boot image on its own. It is also one fewer thing
+     * painting in the window where the ghost appears, since drawing text writes
+     * a black background behind its glyphs.
      */
-    splash_caption();
 
     /*
      * Light the panel here, not after the image.
@@ -190,8 +187,6 @@ void splash_show_with_delay(uint16_t ms)
     } else {
         splash_stream_raw();
     }
-
-    splash_caption();
 
     /* Hold splash on screen for the requested duration */
     uint16_t hold = (ms == 0) ? SPLASH_DEFAULT_DELAY_MS : ms;
