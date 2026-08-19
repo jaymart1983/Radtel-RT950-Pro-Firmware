@@ -414,29 +414,54 @@ static void draw_battery(void)
         return;
     drawn_batt = pct;
 
-    const uint16_t bw = 34, bh = 16;
-    const uint16_t bx = (uint16_t)(LCD_WIDTH - bw - 6), by = Y_TOPBAR;
+    const uint16_t bw = 46, bh = 18;
+    const uint16_t bx = (uint16_t)(LCD_WIDTH - bw - 8), by = Y_TOPBAR;
+    const uint16_t col = (pct > 50) ? C_BATT_OK
+                       : (pct > 20) ? C_BATT_MID : C_BATT_LOW;
 
-    uint16_t col = (pct > 50) ? C_BATT_OK : (pct > 20) ? C_BATT_MID : C_BATT_LOW;
-
-    /* Body outline, then the nub on the right, then the fill inside. */
+    /* Outline, nub, then the charge fill. */
     lcd_fill_rect(bx, by, bw, bh, C_DIM);
     lcd_fill_rect((uint16_t)(bx + 1), (uint16_t)(by + 1),
                   (uint16_t)(bw - 2), (uint16_t)(bh - 2), BG);
-    lcd_fill_rect((uint16_t)(bx + bw), (uint16_t)(by + 5), 3, 6, C_DIM);
+    lcd_fill_rect((uint16_t)(bx + bw), (uint16_t)(by + 6), 3, 6, C_DIM);
 
-    uint16_t fill = (uint16_t)(((uint32_t)(bw - 4) * pct) / 100u);
+    const uint16_t inner_x = (uint16_t)(bx + 2);
+    const uint16_t inner_w = (uint16_t)(bw - 4);
+    const uint16_t fill    = (uint16_t)(((uint32_t)inner_w * pct) / 100u);
+
     if (fill)
-        lcd_fill_rect((uint16_t)(bx + 2), (uint16_t)(by + 2),
-                      fill, (uint16_t)(bh - 4), col);
+        lcd_fill_rect(inner_x, (uint16_t)(by + 2), fill,
+                      (uint16_t)(bh - 4), col);
 
-    char buf[16], num[8];
+    /*
+     * The number sits inside the icon, and inverts across the fill boundary:
+     * dark on the charged part, coloured on the empty part.
+     *
+     * Done per character rather than per pixel, because the font renderer draws
+     * whole glyphs with one foreground and one background. A glyph is coloured
+     * by which side of the boundary its own centre falls on, which lands on the
+     * right answer for every digit except one straddling the edge.
+     */
+    char txt[8], num[8];
     uint8_t i = 0;
     u32_str(pct, num);
-    i = str_put(buf, i, num);
-    i = str_put(buf, i, "%");
-    pad_to(buf, i, 5);
-    font_draw_string(FONT_MEDIUM, (uint16_t)(bx - 40), by, buf, col, BG);
+    i = str_put(txt, i, num);
+    txt[i] = 0;
+
+    const uint16_t gw = 6;                       /* medium face is 6 px wide */
+    uint16_t tw = (uint16_t)(i * gw);
+    uint16_t tx = (uint16_t)(inner_x + ((inner_w > tw) ? (inner_w - tw) / 2u : 0u));
+    uint16_t ty = (uint16_t)(by + 1);
+
+    for (uint8_t c = 0; c < i; c++) {
+        uint16_t cx     = (uint16_t)(tx + c * gw);
+        uint8_t  filled = ((uint16_t)(cx + gw / 2u) < (uint16_t)(inner_x + fill));
+        char one[2] = { txt[c], 0 };
+
+        font_draw_string(FONT_MEDIUM, cx, ty, one,
+                         filled ? BG : col,          /* dark on the charge */
+                         filled ? col : BG);         /* coloured on the gap */
+    }
 }
 
 /*
@@ -526,8 +551,9 @@ static void draw_radio_row(uint8_t n)
                 buf[i++] = ch.name[k];
         }
     } else {
-        i = str_put(buf, i, "VFO ");
-        buf[i++] = (char)('A' + n);
+        /* Just "VFO": the large line already begins with the radio's letter,
+         * so repeating it here says nothing twice. */
+        i = str_put(buf, i, "VFO");
     }
 
     /* Tone, shown per radio so it is visible without opening anything. A tone
@@ -548,7 +574,7 @@ static void draw_radio_row(uint8_t n)
 
     /* Signal, only under the radio actually being received. */
     if (sel)
-        draw_signal_in_row((uint16_t)(y + 46), rxgate_rssi());
+        draw_signal_in_row((uint16_t)(y + 42), rxgate_rssi());
 }
 
 static void draw_bottom(void)
@@ -865,66 +891,83 @@ static uint8_t list_count(void)
     return 1u;
 }
 
-static void list_label(uint8_t k, char *buf)
+/*
+ * Names on the left, values on the right.
+ *
+ * A single string with the value tacked on wraps at a different point on every
+ * row and the values never line up, which makes a settings list hard to read at
+ * a glance. Two columns is the whole reason this is split in two.
+ */
+static void list_name(uint8_t k, char *buf)
 {
     static const char *mnames[M_COUNT] =
-        { "Squelch", "Tone", "Bandw", "Step", "Light" };
+        { "Squelch", "Tone", "Bandwidth", "Step", "Light" };
+    static const char *snames[SC_COUNT] =
+        { "Start", "Tone scan", "Select", "Type", "Start/End",
+          "Speed", "Pause" };
+
+    if (bot_sel == BOT_LOCK) {
+        pad_to(buf, str_put(buf, 0, keylock ? "Hold Back 3s" : "Lock keys"), 12);
+        return;
+    }
+    if (bot_sel == BOT_SCAN) {
+        pad_to(buf, str_put(buf, 0,
+               (k == SC_STARTSTOP && scan_active) ? "Stop" : snames[k]), 12);
+        return;
+    }
+    pad_to(buf, str_put(buf, 0, mnames[k]), 12);
+}
+
+static void list_value(uint8_t k, char *buf)
+{
     char num[16];
     uint8_t i = 0;
 
-    if (bot_sel == BOT_LOCK) {
-        pad_to(buf, str_put(buf, 0, keylock ? "Hold Back 3s" : "Lock keys"), 17);
-        return;
-    }
+    if (bot_sel == BOT_LOCK) { buf[0] = 0; return; }
 
     if (bot_sel == BOT_SCAN) {
         switch (k) {
-        case SC_STARTSTOP:
-            i = str_put(buf, 0, scan_active ? "Stop" : "Start");
-            if (scan_found) i = str_put(buf, i, "  FOUND");
-            break;
+        case SC_STARTSTOP: i = str_put(buf, 0, scan_found ? "FOUND" : ""); break;
         case SC_TONE:
-            i = str_put(buf, 0, "Tone scan ");
-            if (tone_scan_active)   i = str_put(buf, i, "...");
+            if (tone_scan_active) i = str_put(buf, 0, "...");
             else if (found_tone) {
                 u32_str(ctcss_tone_table[found_tone] / 10u, num);
-                i = str_put(buf, i, num);
-                buf[i++] = '.';
+                i = str_put(buf, i, num); buf[i++] = '.';
                 u32_str(ctcss_tone_table[found_tone] % 10u, num);
                 i = str_put(buf, i, num);
             }
             break;
-        case SC_SELECT: i = str_put(buf, 0, "Select ->"); break;
+        case SC_SELECT: i = str_put(buf, 0, found_hz ? "ready" : "-"); break;
         case SC_TYPE:
-            i = str_put(buf, 0, "Type ");
-            i = str_put(buf, i, (scan_mode == SCAN_MEM) ? "chan" : "VFO");
+            i = str_put(buf, 0, (scan_mode == SCAN_MEM) ? "chan" : "VFO");
             break;
-        case SC_RANGE:  i = str_put(buf, 0, "Range ->"); break;
-        case SC_SPEED:
-            i = str_put(buf, 0, "Spd ");
-            i = str_put(buf, i, scan_speed_name[scan_speed]);
+        case SC_RANGE:
+            if (scan_mode == SCAN_MEM) {
+                u32_str(scan_ch_from, num); i = str_put(buf, i, num);
+                buf[i++] = '-';
+                u32_str(scan_ch_to, num);   i = str_put(buf, i, num);
+            } else {
+                u32_str(scan_hz_from / 1000000ul, num); i = str_put(buf, i, num);
+                buf[i++] = '-';
+                u32_str(scan_hz_to / 1000000ul, num);   i = str_put(buf, i, num);
+            }
             break;
+        case SC_SPEED: i = str_put(buf, 0, scan_speed_name[scan_speed]); break;
         case SC_PAUSE:
-            i = str_put(buf, 0, "Pause ");
-            u32_str(scan_pause_s, num);
-            i = str_put(buf, i, num);
+            u32_str(scan_pause_s, num); i = str_put(buf, i, num);
             i = str_put(buf, i, "s");
             break;
         default: break;
         }
-        pad_to(buf, i, 17);
+        buf[i] = 0;
         return;
     }
-
-    i = str_put(buf, 0, mnames[k]);
-    while (i < 8) buf[i++] = ' ';
 
     switch (k) {
     case M_SQUELCH: u32_str(cfg.squelch, num); i = str_put(buf, i, num); break;
     case M_TONE:
-        if (tone_tenths[tone_idx] == 0) {
-            i = str_put(buf, i, "off");
-        } else {
+        if (tone_tenths[tone_idx] == 0) { i = str_put(buf, i, "off"); }
+        else {
             u32_str(tone_tenths[tone_idx] / 10u, num); i = str_put(buf, i, num);
             buf[i++] = '.';
             u32_str(tone_tenths[tone_idx] % 10u, num); i = str_put(buf, i, num);
@@ -936,40 +979,71 @@ static void list_label(uint8_t k, char *buf)
         i = str_put(buf, i, "k");
         break;
     case M_BACKLIGHT:
-        if (backlight_secs[cfg.backlight_idx] == 0) {
-            i = str_put(buf, i, "on");
-        } else {
+        if (backlight_secs[cfg.backlight_idx] == 0) i = str_put(buf, i, "on");
+        else {
             u32_str(backlight_secs[cfg.backlight_idx], num);
             i = str_put(buf, i, num); i = str_put(buf, i, "s");
         }
         break;
     default: break;
     }
-    pad_to(buf, i, 17);
+    buf[i] = 0;
 }
+
+/*
+ * Header, two columns, and a marker when the list does not fit.
+ *
+ * The header exists because three sections share one bar and there is otherwise
+ * nothing saying which list you are in. The markers exist because a list that
+ * simply stops at the bottom of the screen looks complete when it is not.
+ */
+#define LIST_LINE  26
+#define LIST_ROWS  ((Y_BOTTOM - Y_LIST - 30) / LIST_LINE)
 
 static void draw_list(void)
 {
-    char buf[32];
+    static const char *titles[BOT_COUNT] = { "SETTINGS", "SCAN", "LOCK" };
+    char name[24], val[24];
     const uint8_t n = list_count();
-    const uint16_t line = 26;          /* large face is 24 px tall */
 
     lcd_fill_rect(0, Y_LIST, LCD_WIDTH, (uint16_t)(Y_BOTTOM - Y_LIST), BG);
+    font_draw_string(FONT_MEDIUM, X_M, (uint16_t)(Y_LIST + 2),
+                     titles[bot_sel], C_DIM, BG);
 
-    for (uint8_t k = 0; k < n; k++) {
-        list_label(k, buf);
-        uint16_t y = (uint16_t)(Y_BOTTOM - line - (n - k) * line);
-        if (y < Y_LIST) continue;      /* longer lists clip rather than wrap */
-
-        const uint8_t sel = (k == item_sel);
-        if (sel)
-            lcd_fill_rect(0, (uint16_t)(y - 1), LCD_WIDTH, line, C_SEL_BG);
-
-        /* Large face: the list is the thing being read, so it gets the bigger
-         * type even though it fits fewer characters. */
-        font_draw_string(FONT_LARGE, X_M, y, buf,
-                         sel ? C_SEL_FG : C_TEXT, sel ? C_SEL_BG : BG);
+    /* Scroll so the highlighted row is always visible. */
+    uint8_t first = 0;
+    if (n > LIST_ROWS) {
+        if (item_sel >= LIST_ROWS) first = (uint8_t)(item_sel - LIST_ROWS + 1u);
+        if (first + LIST_ROWS > n) first = (uint8_t)(n - LIST_ROWS);
     }
+
+    for (uint8_t r = 0; r < LIST_ROWS && (uint8_t)(first + r) < n; r++) {
+        const uint8_t  k   = (uint8_t)(first + r);
+        const uint8_t  sel = (k == item_sel);
+        const uint16_t y   = (uint16_t)(Y_LIST + 24 + r * LIST_LINE);
+        const uint16_t bg  = sel ? C_SEL_BG : BG;
+        const uint16_t fg  = sel ? C_SEL_FG : C_TEXT;
+
+        if (sel)
+            lcd_fill_rect(0, (uint16_t)(y - 1), LCD_WIDTH, LIST_LINE, C_SEL_BG);
+
+        list_name(k, name);
+        list_value(k, val);
+        font_draw_string(FONT_LARGE, X_M, y, name, fg, bg);
+
+        uint8_t vl = 0; while (val[vl]) vl++;
+        if (vl) {
+            uint16_t vx = (uint16_t)(LCD_WIDTH - 6 - vl * 13u);
+            font_draw_string(FONT_LARGE, vx, y, val, fg, bg);
+        }
+    }
+
+    if (first)
+        font_draw_string(FONT_MEDIUM, (uint16_t)(LCD_WIDTH - 12),
+                         (uint16_t)(Y_LIST + 2), "^", C_DIM, BG);
+    if ((uint8_t)(first + LIST_ROWS) < n)
+        font_draw_string(FONT_MEDIUM, (uint16_t)(LCD_WIDTH - 12),
+                         (uint16_t)(Y_BOTTOM - 18), "v", C_DIM, BG);
 }
 
 static void repaint(void)
@@ -981,13 +1055,72 @@ static void repaint(void)
     drawn_batt = 0xFF;
 
     draw_topbar();
-    for (uint8_t k = 0; k < 3; k++) draw_radio_row(k);
+
+    /* With a list open, only the radio you are on is drawn. The other two are
+     * not information you need while changing a setting, and the space is
+     * better spent on the list. */
+    if (expanded) draw_radio_row(vfo_idx);
+    else          for (uint8_t k = 0; k < 3; k++) draw_radio_row(k);
+
     draw_bottom();
     if (expanded) draw_list();
     tune_current();
 }
 
 /* ---- actions and input ---- */
+
+/*
+ * One place that changes a setting, used by both OK and the knob.
+ *
+ * OK steps forward and wraps; the knob steps either way. Having OK and the knob
+ * reach separate code is how the scan items ended up doing nothing from one of
+ * them -- the value logic lived only in the OK path.
+ *
+ * Returns non-zero if the item was a value that changed, so the caller knows
+ * whether to redraw the list or whether the item opened something instead.
+ */
+static uint8_t item_adjust(int8_t dir)
+{
+    if (bot_sel == BOT_LOCK)
+        return 0;
+
+    if (bot_sel == BOT_SCAN) {
+        switch (item_sel) {
+        case SC_TYPE:  scan_mode = (uint8_t)(!scan_mode); return 1;
+        case SC_SPEED:
+            scan_speed = (uint8_t)((scan_speed + 5u + dir) % 5u);
+            return 1;
+        case SC_PAUSE:
+            if (dir > 0) scan_pause_s = (uint8_t)((scan_pause_s % 10u) + 1u);
+            else         scan_pause_s = (uint8_t)(scan_pause_s > 1u
+                                                  ? scan_pause_s - 1u : 10u);
+            return 1;
+        default: return 0;
+        }
+    }
+
+    switch (item_sel) {
+    case M_SQUELCH:
+        if (dir > 0) cfg.squelch = (uint8_t)((cfg.squelch % 9u) + 1u);
+        else         cfg.squelch = (uint8_t)(cfg.squelch > 1u
+                                             ? cfg.squelch - 1u : 9u);
+        break;
+    case M_TONE:
+        tone_idx = (uint8_t)((tone_idx + TONE_COUNT + dir) % TONE_COUNT);
+        break;
+    case M_BANDWIDTH: cfg.wide = (uint8_t)(!cfg.wide); break;
+    case M_STEP:
+        step_idx = (uint8_t)((step_idx + STEP_COUNT + dir) % STEP_COUNT);
+        break;
+    case M_BACKLIGHT:
+        cfg.backlight_idx = (uint8_t)((cfg.backlight_idx + BACKLIGHT_CHOICES
+                                       + dir) % BACKLIGHT_CHOICES);
+        break;
+    default: return 0;
+    }
+    apply_settings();
+    return 1;
+}
 
 static void item_activate(void)
 {
@@ -1024,9 +1157,6 @@ static void item_activate(void)
             }
             break;
 
-        case SC_TYPE:
-            scan_mode = (uint8_t)(!scan_mode);
-            break;
 
         case SC_RANGE:
             modal     = MODAL_RANGE;
@@ -1034,33 +1164,18 @@ static void item_activate(void)
             repaint();
             return;
 
-        case SC_SPEED:
-            scan_speed = (uint8_t)((scan_speed + 1u) % 5u);
-            break;
 
-        case SC_PAUSE:
-            scan_pause_s = (uint8_t)((scan_pause_s % 10u) + 1u);
-            break;
 
-        default: break;
+        default:
+            item_adjust(+1);          /* value items: OK steps forward */
+            break;
         }
         draw_topbar();
         draw_list();
         return;
     }
 
-    switch (item_sel) {
-    case M_SQUELCH:   cfg.squelch = (uint8_t)((cfg.squelch % 9u) + 1u); break;
-    case M_TONE:      tone_idx = (uint8_t)((tone_idx + 1u) % TONE_COUNT); break;
-    case M_BANDWIDTH: cfg.wide = (uint8_t)(!cfg.wide); break;
-    case M_STEP:      step_idx = (uint8_t)((step_idx + 1u) % STEP_COUNT); break;
-    case M_BACKLIGHT:
-        cfg.backlight_idx =
-            (uint8_t)((cfg.backlight_idx + 1u) % BACKLIGHT_CHOICES);
-        break;
-    default: break;
-    }
-    apply_settings();
+    item_adjust(+1);
     draw_topbar();
     draw_list();
 }
@@ -1102,6 +1217,73 @@ void rung7_init(void)
     dbg_puts("[RUNG7] ready\n");
 }
 
+/*
+ * Direct entry from the number keys.
+ *
+ * In memory a channel number, in VFO a frequency in MHz. Digits accumulate and
+ * apply when the field is full or when OK is pressed, and an idle timeout
+ * abandons a half typed number rather than leaving the radio in a state you did
+ * not ask for.
+ *
+ * The keypad map is the measured one in keypad.h: the constants are named for a
+ * phone-style layout this radio does not have, so KEY_1 is 0, KEY_4 is 4, and
+ * the digits are not contiguous.
+ */
+static int8_t key_to_digit(uint8_t key)
+{
+    switch (key) {
+    case KEY_1: return 1;  case KEY_2: return 2;  case KEY_3: return 3;
+    case KEY_4: return 4;  case KEY_5: return 5;  case KEY_6: return 6;
+    case KEY_7: return 7;  case KEY_8: return 8;  case KEY_9: return 9;
+    case KEY_0: return 0;
+    default:    return -1;
+    }
+}
+
+static uint32_t entry_val;
+static uint8_t  entry_len;
+static uint16_t entry_timer;
+
+static void entry_commit(void)
+{
+    if (!entry_len)
+        return;
+
+    if (op_mode == MODE_MEM) {
+        if (entry_val >= 1 && entry_val <= CHANNEL_COUNT)
+            cur_ch = (uint16_t)entry_val;
+    } else {
+        /* Typed as MHz, so 446 becomes 446.000000. Clamped like the knob, for
+         * the same reason: an out of range frequency will not lock. */
+        uint32_t hz = entry_val * 1000000ul;
+        if (hz >= VFO_MIN_HZ && hz <= VFO_MAX_HZ)
+            vfo_hz[vfo_idx] = hz;
+    }
+    entry_val = 0;
+    entry_len = 0;
+    tune_current();
+    repaint();
+}
+
+static void entry_digit(int8_t d)
+{
+    if (entry_len >= 4u) {              /* 4 digits covers 990 and 3 digit MHz */
+        entry_val = 0;
+        entry_len = 0;
+    }
+    entry_val = entry_val * 10u + (uint32_t)d;
+    entry_len++;
+    entry_timer = 0;
+
+    char buf[24], num[12];
+    uint8_t i = str_put(buf, 0, (op_mode == MODE_MEM) ? "CH " : "MHz ");
+    u32_str(entry_val, num);
+    i = str_put(buf, i, num);
+    pad_to(buf, i, 12);
+    font_draw_string(FONT_LARGE, X_M, (uint16_t)(Y_ROW(vfo_idx) + 26),
+                     buf, C_SEL_FG, C_SEL_BG);
+}
+
 void rung7_display(void)
 {
     static uint16_t back_held;
@@ -1115,8 +1297,19 @@ void rung7_display(void)
 
         case EVT_KEY_PRESS:
         case EVT_KEY_LONG_PRESS:
-        case EVT_SIDEKEY_PRESS:
+        case EVT_SIDEKEY_PRESS: {
+            /*
+             * A press on a dark screen wakes it and does nothing else.
+             *
+             * Reaching for a radio you cannot see and having it change channel
+             * or open a menu is worse than nothing happening: you cannot know
+             * what you just did. The wake is the action.
+             */
+            const uint8_t was_dark = !backlight_is_on();
             backlight_poke();
+            if (was_dark)
+                break;
+
             last_key = (uint8_t)ev.param;
 
             if (ev.param == KEY_B_SCAN && keylock) { back_held = 1; break; }
@@ -1169,10 +1362,14 @@ void rung7_display(void)
              * bar feel like three separate menus rather than one bar. */
             case KEY_C4R2:
             case KEY_C4R3: {
+                /* Only the bar and the list change, so only those are redrawn.
+                 * A full repaint on every navigation key flickers the whole
+                 * screen for a change confined to two strips of it. */
                 int8_t d = (ev.param == KEY_C4R2) ? -1 : +1;
                 bot_sel  = (uint8_t)((bot_sel + BOT_COUNT + d) % BOT_COUNT);
                 item_sel = 0;
-                repaint();
+                draw_bottom();
+                if (expanded) draw_list();
                 break;
             }
 
@@ -1189,25 +1386,42 @@ void rung7_display(void)
                 break;
 
             case KEY_C_MENU:
-                if (expanded) item_activate();
+                if (entry_len)     entry_commit();
+                else if (expanded) item_activate();
                 break;
 
             case KEY_B_SCAN:
                 if (expanded) { expanded = 0; repaint(); }
                 break;
 
-            default: break;
+            default: {
+                int8_t d = key_to_digit((uint8_t)ev.param);
+                if (d >= 0 && !expanded)
+                    entry_digit(d);
+                break;
+            }
             }
             break;
+        }
 
         case EVT_ENCODER_CW:
         case EVT_ENCODER_CCW: {
+            const uint8_t was_dark = !backlight_is_on();
             backlight_poke();
+            if (was_dark) break;          /* the turn that wakes it is not a turn */
             if (keylock) break;
             int8_t d = (ev.type == EVT_ENCODER_CW) ? +1 : -1;
 
             if (modal != MODAL_NONE) {
                 modal_knob(d);
+            } else if (expanded) {
+                /* With a list open the knob is a value selector, not a tuning
+                 * control. Leaving it tied to the radio meant every setting
+                 * needed OK and could only ever go one way round. */
+                if (item_adjust(d)) {
+                    draw_topbar();
+                    draw_list();
+                }
             } else {
                 tune_step(d);
                 draw_topbar();
@@ -1220,6 +1434,15 @@ void rung7_display(void)
             backlight_poke();
             break;
         }
+    }
+
+    if (entry_len && ++entry_timer >= (3000u / TICK_DISPLAY_MS)) {
+        /* Timed out half typed: discard rather than apply something the user
+         * did not finish asking for. */
+        entry_val   = 0;
+        entry_len   = 0;
+        entry_timer = 0;
+        repaint();
     }
 
     if (back_held && ++back_held >= (3000u / TICK_DISPLAY_MS)) {
@@ -1239,7 +1462,7 @@ void rung7_display(void)
     }
 
     if (!expanded)
-        draw_signal_in_row((uint16_t)(Y_ROW(vfo_idx) + 46), rxgate_rssi());
+        draw_signal_in_row((uint16_t)(Y_ROW(vfo_idx) + 42), rxgate_rssi());
 
     draw_battery();
     backlight_tick(TICK_DISPLAY_MS);

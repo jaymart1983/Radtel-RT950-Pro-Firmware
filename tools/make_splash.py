@@ -148,7 +148,9 @@ def main():
 
         box = draw.textbbox((0, 0), text, font=font)
         tw, th = box[2] - box[0], box[3] - box[1]
-        draw.text(((WIDTH - tw) // 2 - box[0], (HEIGHT - th) // 2 - box[1]),
+        # Near the bottom rather than centred: a caption across the middle sits
+        # on top of the artwork's subject, which is the part worth looking at.
+        draw.text(((WIDTH - tw) // 2 - box[0], HEIGHT - th - 24 - box[1]),
                   text, fill=(255, 255, 255), font=font)
         print(f"caption baked in: {text!r}")
 
