@@ -1,6 +1,6 @@
 # RT-950 Pro — status
 
-Start here. Updated 2026-08-15.
+Start here. Updated 2026-08-16.
 
 ## Where things live
 
@@ -23,6 +23,27 @@ It was extracted from the package Homebrew downloaded, because
 rather have it installed system-wide, run that cask install yourself.
 
 ## Done
+
+### Overnight session, 16 Aug — flash fully mapped
+
+- **All 4 MB of SPI flash mapped** by classifying every one of the 1024
+  sectors. See FINDINGS §8.11 and `flash_layout.h`.
+- **0x200000 identified**: a resource archive, 141 `{size, offset}` records
+  terminated by all-0xFF, offsets biased 0x180000 low (confirmed at both ends).
+  Per-entry contents still unknown; sizes suggest voice prompts plus bitmaps.
+- **Three GB2312 font faces found and verified**: 24x24 at 0x0E0000,
+  16x16 at 0x15CF00, 12x16 at 0x19C1C0. Each confirmed by predicting a
+  character's address from its GB2312 code and checking the glyph rendered is
+  the one asked for.
+- **CJK text rendering implemented** (`cjk_draw_string`), including mixed
+  ASCII/Chinese. On-LCD output still needs a look by eye.
+- **ADC audio level corrected** to channel 0, confirmed by stepping the
+  speaker volume and watching every channel. It had been reading the battery.
+- Only large free flash span: **0x2CB000–0x3FFFFF** (1236 KB). The upper half
+  of the device is in use — do not treat it as spare.
+
+Still open: the receiver at I2C 0x11 (accepts POWER_UP, reports PN=0x3F — see
+FINDINGS §8.10), and the full firmware's main screen.
 
 ### Reverse engineering
 - Image layout settled: three regions, base 0x08003000, key block never programmed
