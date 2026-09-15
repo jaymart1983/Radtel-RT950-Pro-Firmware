@@ -94,3 +94,22 @@ logs/
 # The files remain on the developer's machine; they are simply not published
 # from here. Supply your own copy from the vendor's updater if you need one.
 binary/
+
+# macOS Finder metadata.
+.DS_Store
+
+# Local recovery images and anything built on top of a radio's flash dump.
+#
+# backups/channels-restore.bin is the channel plan overlaid onto a full SPI
+# flash dump of one radio, so it carries that unit's factory calibration and
+# Radtel's font tables. Neither is ours to publish, and calibration is useless
+# to any other radio anyway. Nothing in this tree tracks a .bin today; keep it
+# that way.
+backups/
+*.bin
+radio_dump*/
+
+# Decompiler exports are derivative works of Radtel's firmware.
+ghidra_out*/
+annotated.c
+decompiled.c
