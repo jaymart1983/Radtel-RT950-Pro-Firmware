@@ -62,6 +62,20 @@ void power_button_poll(void);
  * PB9 latch. Hardware regulator cuts power. Does not return. */
 void power_off(void);
 
+/*
+ * First thing in main(), before the power latch, display, splash or radio. If
+ * power_off() ran and the switch still reads off, sleeps again and does not
+ * return. Stops a watchdog reset from running a full boot while switched off.
+ */
+void power_boot_check(void);
+
+/* STOP until the power switch is turned on, then reset. Does not return. */
+void power_sleep_until_on(void) __attribute__((noreturn));
+
+/* Sleeps re-entered from power_boot_check() since the radio was last turned
+ * on. Survives resets; printed and cleared at the next real boot. */
+extern uint32_t pwr_off_wakes;
+
 /* MCU reset via NVIC SYSRESETREQ. Use for error recovery. */
 void power_reset(void);
 

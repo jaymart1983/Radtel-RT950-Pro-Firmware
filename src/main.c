@@ -926,6 +926,15 @@ __attribute__((noinline)) static void audio_diagnostic_v12(void)
 int main(void)
 {
     /*
+     * Switched off and only woken by the watchdog? Straight back to sleep.
+     *
+     * Ahead of everything, the power latch included, so a watchdog reset while
+     * the radio is off costs milliseconds instead of a full boot. See
+     * power_boot_check() in power.c for the battery drain this prevents.
+     */
+    power_boot_check();
+
+    /*
      * SystemInit() has already been called by Reset_Handler in startup.c.
      * At this point: SYSCLK = 120 MHz, SysTick @ 1 ms, GPIO clocks A-E on.
      */
@@ -992,8 +1001,18 @@ int main(void)
     if (boot_magic != 0xB007C0DEUL) {
         boot_magic = 0xB007C0DEUL;
         boot_count = 0;
+        pwr_off_wakes = 0;                /* cold start: .noinit is garbage */
     }
     boot_count++;
+
+    /*
+     * How the power-off fix is verified. While switched off, a watchdog reset
+     * should re-enter sleep about once every half minute. A count near
+     * (minutes off x 2) says it is working; a count in the hundreds says the
+     * radio is still waking far more often than that.
+     */
+    dbg_reg("[PWR] sleeps re-entered while off=0x", pwr_off_wakes);
+    pwr_off_wakes = 0;
 
     /*
      * Mute the speaker as the second thing this firmware does, after the power

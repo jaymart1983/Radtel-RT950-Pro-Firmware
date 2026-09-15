@@ -70,6 +70,25 @@ static uint32_t keylock_idle_seconds;
 static uint16_t pwr_btn_held_count;
 static uint8_t  pwr_btn_shutdown_triggered;
 
+/*
+ * State that survives a reset, so boot can tell "switched off" from "crashed".
+ *
+ * The bootloader starts the independent watchdog before it jumps to us, and the
+ * watchdog keeps counting in STOP mode. Nothing can feed it while the core is
+ * asleep, so a switched-off radio used to be reset every few seconds, and every
+ * reset ran a full boot -- power latch, display, splash, radio -- before the
+ * power knob check noticed the switch was off and slept again. That loop
+ * drained a full battery overnight with the switch off.
+ *
+ * power_off() now sets this marker, and power_boot_check() at the very top of
+ * main() goes straight back to sleep when it is set and the switch still reads
+ * off. A watchdog reset then costs the bootloader's time and a few milliseconds
+ * of ours, not a full boot.
+ */
+#define PWR_OFF_MAGIC  0x0FF5EE9DUL
+__attribute__((section(".noinit"))) static uint32_t pwr_off_marker;
+__attribute__((section(".noinit"))) uint32_t pwr_off_wakes;
+
 extern void delay_ms(uint32_t ms);
 
 /* ========================================================================
@@ -354,6 +373,10 @@ void power_off(void)
 {
     dbg_puts("[PWR] shutdown sequence\n");
 
+    /* Set before anything else, so a watchdog reset at any point from here on
+     * finds it and sleeps instead of booting. */
+    pwr_off_marker = PWR_OFF_MAGIC;
+
     /*
      * Leave a black panel behind.
      *
@@ -430,6 +453,124 @@ void power_off(void)
      * core is in WFI most of the time, and this state is only ever reached if
      * the hardware failed to cut power -- in which case something is drawing
      * current regardless. */
+    power_sleep_until_on();
+}
+
+void power_reset(void)
+{
+    __disable_irq();
+    __DSB();
+    SCB->AIRCR = SCB_AIRCR_VECTKEY | SCB_AIRCR_SYSRESETREQ;
+    __DSB();
+    for (;;)
+        __WFI();
+}
+
+/* ========================================================================
+ *  power_shutdown - Backward-compatible shutdown entry point.
+ *
+ *  Now calls power_off() for true hardware power-off instead of
+ *  SYSRESETREQ. Auto power-off timer and menu both call this.
+ * ======================================================================== */
+
+void power_shutdown(void)
+{
+    power_off();
+}
+
+/* ========================================================================
+ *  Sleeping while switched off
+ * ======================================================================== */
+
+/*
+ * The watchdog at its longest period.
+ *
+ * Divider 256 and reload 0xFFF on the roughly 40 kHz LSI clock is about 26
+ * seconds, against the bootloader's few. It cannot be stopped once started, so
+ * the most sleep can do is make it fire as rarely as possible. Only applied on
+ * the way to sleep; a reset returns the bootloader's own period for normal
+ * running. Register layout is the AT32 WDT: CMD, DIV, RLD, STS.
+ */
+static void iwdg_slowest(void)
+{
+    volatile uint32_t *cmd = (volatile uint32_t *)0x40003000UL;
+    volatile uint32_t *div = (volatile uint32_t *)0x40003004UL;
+    volatile uint32_t *rld = (volatile uint32_t *)0x40003008UL;
+    volatile uint32_t *sts = (volatile uint32_t *)0x4000300CUL;
+
+    *cmd = 0x5555UL;                                  /* unlock DIV and RLD */
+    *div = 6UL;                                       /* divide by 256 */
+    *rld = 0xFFFUL;                                   /* longest reload */
+    for (uint32_t t = 0; t < 200000UL && (*sts & 0x3UL); t++)
+        ;                                             /* bounded: wait to latch */
+    *cmd = 0xAAAAUL;                                  /* reload with it */
+}
+
+/*
+ * Go back to sleep at the top of boot if this reset happened while switched off.
+ *
+ * Gated three ways, because the failure here would be a radio that stays dark
+ * when it is turned on:
+ *
+ *   - only if power_off() left its marker, so a cold power on never gets here
+ *   - only if the switch reads off on eight consecutive samples, so a knob still
+ *     settling as it is turned on boots normally
+ *   - turning the knob on clears the marker before the reset that boots
+ *
+ * PE0 reads HIGH with the switch OFF. That polarity is the one power_button_poll
+ * acts on and it is verified on hardware; the pinmap comment used to say the
+ * opposite and has been corrected.
+ */
+void power_boot_check(void)
+{
+    uint8_t off = 1;
+
+    if (pwr_off_marker != PWR_OFF_MAGIC)
+        return;
+
+    gpio_config_pin(PWR_SWITCH_PORT, PWR_SWITCH_PIN,
+                    GPIO_MODE_INPUT, GPIO_CNF_PULL);
+    gpio_set_pin(PWR_SWITCH_PORT, PWR_SWITCH_PIN);    /* pull-up */
+
+    for (uint8_t k = 0; k < 8u && off; k++) {
+        *(volatile uint32_t *)0x40003000UL = 0xAAAAUL;  /* feed while we look */
+        for (volatile uint32_t d = 0; d < 20000UL; d++)
+            ;
+        if (!(PWR_SWITCH_PORT->IDR & PWR_SWITCH_PIN))
+            off = 0;
+    }
+
+    if (!off) {
+        pwr_off_marker = 0;                           /* switched on: boot */
+        return;
+    }
+
+    pwr_off_wakes++;
+    power_sleep_until_on();
+}
+
+/*
+ * Everything off, then STOP until the switch comes back on.
+ *
+ * Shared by power_off() and power_boot_check(). The boot path arrives with no
+ * peripherals initialised, so the power latch and the backlight are driven off
+ * here explicitly rather than assumed off.
+ */
+void power_sleep_until_on(void)
+{
+    __disable_irq();
+
+    gpio_config_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN,
+                    GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_clear_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN);
+    gpio_config_pin(LCD_BL_PORT, LCD_BL_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_clear_pin(LCD_BL_PORT, LCD_BL_PIN);
+    gpio_config_pin(LCD_BL_SEC_PORT, LCD_BL_SEC_PIN,
+                    GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_clear_pin(LCD_BL_SEC_PORT, LCD_BL_SEC_PIN);
+
+    iwdg_slowest();
+
     /* Sleep properly: STOP mode, woken by the switch itself.
      *
      * PE0 sits on EXTI line 0, so the power switch can be an interrupt source
@@ -492,6 +633,7 @@ void power_off(void)
         /* Woken. Only the switch can have done it, so boot. Waking from STOP
          * leaves the clock tree on HSI, which the reset sorts out. */
         if (!(PWR_SWITCH_PORT->IDR & PWR_SWITCH_PIN)) {
+            pwr_off_marker = 0;     /* turned on: the next boot is a real one */
             SCB->SCR &= ~(1UL << 2);
             __DSB();
             SCB->AIRCR = SCB_AIRCR_VECTKEY | SCB_AIRCR_SYSRESETREQ;
@@ -501,26 +643,4 @@ void power_off(void)
         /* Spurious wake: clear and go back to sleep. */
         *(volatile uint32_t *)(EXTI_BASE + 0x14UL) = (1UL << 0);
     }
-}
-
-void power_reset(void)
-{
-    __disable_irq();
-    __DSB();
-    SCB->AIRCR = SCB_AIRCR_VECTKEY | SCB_AIRCR_SYSRESETREQ;
-    __DSB();
-    for (;;)
-        __WFI();
-}
-
-/* ========================================================================
- *  power_shutdown - Backward-compatible shutdown entry point.
- *
- *  Now calls power_off() for true hardware power-off instead of
- *  SYSRESETREQ. Auto power-off timer and menu both call this.
- * ======================================================================== */
-
-void power_shutdown(void)
-{
-    power_off();
 }

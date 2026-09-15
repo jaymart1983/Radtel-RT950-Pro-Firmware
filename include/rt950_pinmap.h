@@ -333,7 +333,11 @@
 
 /* --- GPIOE Input / Control Pins --- */
 #define PWR_SWITCH_PORT         GPIOE       /* HW_CONFIRMED - GPIO scan: PE0 toggle on power sw */
-#define PWR_SWITCH_PIN          GPIO_PIN_0  /* mask 0x0001 - HIGH=ON position, LOW=OFF */
+#define PWR_SWITCH_PIN          GPIO_PIN_0  /* mask 0x0001 - LOW=ON, HIGH=OFF */
+/* This comment used to say HIGH=ON, which is backwards. power_button_poll shuts
+ * the radio down on a sustained HIGH, and that is verified on hardware.
+ * power_boot_check() sends the radio back to sleep on this pin, so a misleading
+ * polarity here would mean a radio that stays dark when switched on. */
 
 #define SPK_MUTE_PORT           GPIOE       /* BINARY_VERIFIED + HW_PROBED "SPEAKER MUTE" */
 #define SPK_MUTE_PIN            GPIO_PIN_1  /* mask 0x0002 - speaker mute (static during scan) */
