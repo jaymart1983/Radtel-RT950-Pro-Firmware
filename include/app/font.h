@@ -77,8 +77,40 @@ void font_draw_string_prop(font_id_t font, uint16_t x, uint16_t y,
                            const char *str, uint16_t fg_color,
                            uint16_t bg_color);
 
-/* Get the pixel width of a string */
+/*
+ * Draw at num/den of the stored glyph size.
+ *
+ * The flash holds only a 6x16 and a 13x24 ASCII face, so the step between the
+ * two built-in sizes is more than double. These fill it in. Downscaling ORs
+ * the covered source pixels rather than sampling one, because sampling
+ * one-bit text drops entire strokes.
+ */
+void font_draw_char_scaled(font_id_t font, uint16_t x, uint16_t y, char ch,
+                           uint16_t fg_color, uint16_t bg_color,
+                           uint8_t num, uint8_t den);
+
+void font_draw_string_scaled(font_id_t font, uint16_t x, uint16_t y,
+                             const char *str, uint16_t fg_color,
+                             uint16_t bg_color, uint8_t num, uint8_t den);
+
+void font_draw_string_scaled_prop(font_id_t font, uint16_t x, uint16_t y,
+                                  const char *str, uint16_t fg_color,
+                                  uint16_t bg_color, uint8_t num, uint8_t den);
+
+uint16_t font_string_width_scaled_prop(font_id_t font, const char *str,
+                                       uint8_t num, uint8_t den);
+
+/* Get the pixel width of a string, one full cell per character */
 uint16_t font_string_width(font_id_t font, const char *str);
+
+/*
+ * Width the proportional renderer will actually use.
+ *
+ * Measure with this whenever the string is drawn with font_draw_string_prop:
+ * the monospaced form above overstates it, which makes fit checks reject text
+ * that would have fitted.
+ */
+uint16_t font_string_width_prop(font_id_t font, const char *str);
 
 /* ---------------------------------------------------------------- *
  *  GB2312 (Chinese) text

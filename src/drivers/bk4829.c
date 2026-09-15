@@ -20,6 +20,7 @@
  */
 
 #include "drivers/bk4829.h"
+#include "drivers/spi.h"
 #include "drivers/gpio.h"
 #include "rt950_pinmap.h"
 #include "at32f403a.h"
@@ -705,32 +706,105 @@ void bk4829_set_ctcss_tx(uint8_t chip, uint8_t tone_index)
         return;
     uint16_t tone_freq = ctcss_tone_table[tone_index];
     uint16_t freq_word = (uint16_t)((uint32_t)tone_freq * 206489UL / 100000UL);
+
+    /* 0x904A is ABSENT from V0.27 and V0.29 -- it is fabricated, and this is
+     * the only write here that enables the decoder. Tone squelch has never
+     * been shown to work, and that is why. Left in place because it is the
+     * only candidate there is, but it is not evidence of anything. */
     bk4829_write_reg(chip, 0x51, 0x904A);  /* CTCSS mode, gain=74 */
     bk4829_write_reg(chip, 0x07, freq_word & 0x1FFF);  /* CTC1 freq word */
     bk4829_write_reg(chip, 0x37, 0x9F1F);
 }
 
+/*
+ * The CTCSS transmit/detect gain, from factory calibration.
+ *
+ * The OEM does not hold a constant here. It reads a 16 byte block from
+ * calibration at 0x00F210 and uses byte 1, then ORs it into 0x9000. That is
+ * why searching the firmware for a complete 16 bit REG_51 value finds nothing:
+ * the constant is never materialised, it is built with an ORR at runtime.
+ *
+ * 0x3F is the compiled-in default from the OEM's .data image, used when
+ * calibration is unprogrammed.
+ */
+#define CTCSS_GAIN_ADDR    0x00F211u
+#define CTCSS_GAIN_DEFAULT 0x3Fu
+
+static uint8_t ctcss_gain(void)
+{
+    uint8_t g = 0xFF;
+
+    spi_flash_read(CTCSS_GAIN_ADDR, &g, 1);
+    if (g == 0xFFu)
+        g = CTCSS_GAIN_DEFAULT;
+    return (uint8_t)(g & 0x7Fu);
+}
+
+/*
+ * Enable sub-audio decoding on a tone.
+ *
+ * REG_51: bit 15 enables, bit 12 selects CTCSS over CDCSS, bit 10 is the
+ * 1050 Hz detector, bits 6:0 are the gain. So the enable value is
+ * 0x9000 | gain, and 0x9400 | gain for the 1050 Hz tone burst case, which the
+ * OEM takes only when the tone is 262.5 Hz -- a quarter of 1050.
+ *
+ * REG_07 carries the tone itself, mode bits [15:13] = 0 for CTC1, and the
+ * scaling below is confirmed against the OEM's own literals: it loads 206489
+ * and 100000 and does exactly this multiply and divide.
+ *
+ * The two writes after it are the OEM's, for the 55 Hz tail detection that
+ * squelch tail elimination relies on.
+ */
 void bk4829_set_ctcss_rx(uint8_t chip, uint8_t tone_index)
 {
     if (tone_index >= CTCSS_TONE_COUNT)
         return;
-    uint16_t tone_freq = ctcss_tone_table[tone_index];
-    uint16_t freq_word = (uint16_t)((uint32_t)tone_freq * 206489UL / 100000UL);
-    bk4829_write_reg(chip, 0x51, 0x904A);
+
+    const uint16_t tone_freq = ctcss_tone_table[tone_index];
+    const uint16_t freq_word =
+        (uint16_t)((uint32_t)tone_freq * 206489UL / 100000UL);
+    const uint16_t base = (tone_freq == 2625u) ? 0x9400u : 0x9000u;
+
+    bk4829_write_reg(chip, 0x51, (uint16_t)(base | ctcss_gain()));
     bk4829_write_reg(chip, 0x07, freq_word & 0x1FFF);
+    bk4829_write_reg(chip, 0x07, 0x21CD);      /* CTC2: 55 Hz tail detect */
+    bk4829_write_reg(chip, 0x52, 0x0292);
 }
 
+/*
+ * Take the sub-audio decoder out of circuit.
+ *
+ * Zero, which is what the OEM writes on its own "no code programmed" path and
+ * from a dedicated leaf function that does nothing else.
+ *
+ * It used to write 0x0300. That value IS one the OEM writes to this register,
+ * inside its retune sequences, and it does clear the enable bit -- but it also
+ * sets bits 9:8, and writing it here on every tune left the radio deaf. Zero
+ * disables and asserts nothing else.
+ *
+ * An earlier version also cleared bit 15 of register 0x37, commented
+ * "sub-audio enable". That was a guess on the power and DSP control register
+ * and is gone. Separately, the OEM appears to write 0x9F1F to REG_37 on
+ * receive and 0x9D1F on transmit, which is the opposite way round from our
+ * driver -- unverified on hardware, and not needed for tone squelch.
+ */
 void bk4829_disable_ctcss(uint8_t chip)
 {
-    bk4829_write_reg(chip, 0x51, 0x0300);  /* Disable tone; 0x0300 per V0.27 */
-    /* Clear sub-audio enable (bit 15 of reg 0x37) */
-    uint16_t r37 = bk4829_read_reg(chip, 0x37);
-    bk4829_write_reg(chip, 0x37, r37 & ~0x8000U);
+    bk4829_write_reg(chip, 0x51, 0x0000);
 }
 
+/*
+ * REG_0C bit 10 is the CTCSS flag. Bits 14 and 15 are the CDCSS variants, and
+ * this read bit 14 -- so it was reporting a DCS detection as a CTCSS one, and
+ * never reporting an actual CTCSS detection at all.
+ *
+ * The OEM requires three consecutive detections before it opens squelch: tone
+ * muting on this radio is done in software, not by the chip, so a single flag
+ * is not enough to act on.
+ */
 uint8_t bk4829_ctcss_detected(uint8_t chip)
 {
-    return (bk4829_read_reg(chip, 0x0C) >> 14) & 1;
+    return (bk4829_read_reg(chip, 0x0C) & 0x0400u) ? 1u : 0u;
 }
 
 /* ========================================================================

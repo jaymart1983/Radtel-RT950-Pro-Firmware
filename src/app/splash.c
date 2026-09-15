@@ -105,19 +105,47 @@ static void splash_stream_rle(uint32_t payload_bytes)
 
 /*
  * Centred by measurement rather than a guessed offset, so it stays centred if
- * the text or the font changes. Black background to match the artwork: a
- * contrasting box behind it would look pasted on.
+ * the text or the font changes.
+ *
+ * On a black plate, wider than the text on every side. Drawn straight onto the
+ * artwork the letters sat on whatever the picture happened to be behind them,
+ * which is unreadable wherever that is light and busy. The plate is the same
+ * black the screen is cleared to, so it reads as part of the boot sequence
+ * rather than as a box pasted over the image.
  */
-__attribute__((unused)) static void splash_caption(void)
+static void splash_caption(void)
 {
-    static const char caption[] = "LOADING";
+    static const char caption[] = "LOADING...";
     const uint16_t glyph_w = 13u;
+    const uint16_t glyph_h = 24u;
+    const uint16_t pad_x = 14u, pad_y = 8u;
+
+    /*
+     * Drawn over the band where the picture already carries a caption of its
+     * own, not in the middle of the artwork.
+     *
+     * The stored image has "LOADING" baked into it near the bottom -- see the
+     * --caption path in tools/make_splash.py -- from when the firmware drew
+     * nothing. Now that the firmware draws one, both appeared. The plate is
+     * full width and tall enough to cover the baked one completely, so what
+     * ends up on screen is a single caption on black.
+     *
+     * This covers rather than removes. Regenerating the image without its
+     * caption would be cleaner and needs the source artwork, which is not in
+     * the tree.
+     */
+    const uint16_t band_h = 60u;
+    const uint16_t band_y = (uint16_t)(LCD_HEIGHT - 80u);
+
     uint16_t text_w = (uint16_t)((sizeof(caption) - 1u) * glyph_w);
     uint16_t x = (uint16_t)((LCD_WIDTH > text_w)
                             ? ((LCD_WIDTH - text_w) / 2u) : 0u);
+    uint16_t y = (uint16_t)(band_y + (band_h - glyph_h) / 2u);
 
-    font_draw_string(FONT_LARGE, x, (uint16_t)(LCD_HEIGHT / 2u - 12u),
-                     caption, 0xFFFF, 0x0000);
+    (void)pad_x; (void)pad_y;
+
+    lcd_fill_rect(0, band_y, LCD_WIDTH, band_h, 0x0000);
+    font_draw_string(FONT_LARGE, x, y, caption, 0xFFFF, 0x0000);
 }
 
 void splash_show_with_delay(uint16_t ms)
@@ -187,6 +215,15 @@ void splash_show_with_delay(uint16_t ms)
     } else {
         splash_stream_raw();
     }
+
+    /*
+     * The caption goes on last, over the finished picture.
+     *
+     * Drawn before the image it was overwritten by it; drawn before the
+     * backlight it was part of the window where the ghost used to appear. On
+     * top of a picture that is already on screen it is neither.
+     */
+    splash_caption();
 
     /* Hold splash on screen for the requested duration */
     uint16_t hold = (ms == 0) ? SPLASH_DEFAULT_DELAY_MS : ms;

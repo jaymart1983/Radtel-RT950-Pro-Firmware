@@ -49,6 +49,8 @@ SRCS = \
 	$(SRC_DIR)/app/dtmf.c \
 	$(SRC_DIR)/app/audio.c \
 	$(SRC_DIR)/app/backlight.c \
+	$(SRC_DIR)/app/theme.c \
+	$(SRC_DIR)/app/rx_path.c \
 	$(SRC_DIR)/app/rxgate.c \
 	$(SRC_DIR)/app/text_input.c \
 	$(SRC_DIR)/app/dtmf_contacts.c \
@@ -81,6 +83,8 @@ SRCS = \
 	$(SRC_DIR)/tests/rung5.c \
 	$(SRC_DIR)/tests/rung6.c \
 	$(SRC_DIR)/tests/rung7.c \
+	$(SRC_DIR)/tests/rung8.c \
+	$(SRC_DIR)/tests/rung9.c \
 	$(SRC_DIR)/debug_uart.c
 
 OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
@@ -126,7 +130,7 @@ BTF_KEY = 00000000000000000000000000000000
 #  Build targets
 # ==========================================================================
 
-.PHONY: all clean flash btf size disasm test rung1 rung2 rung3 rung4 rung5 rung6 rung7
+.PHONY: all clean flash btf size disasm test rung1 rung2 rung3 rung4 rung5 rung6 rung7 rung8 rung9
 
 all: $(BIN) $(HEX) size
 
@@ -169,6 +173,14 @@ endif
 
 ifdef RUNG6
 CFLAGS += -DRUNG6
+endif
+
+ifdef RUNG8
+CFLAGS += -DRUNG8
+endif
+
+ifdef RUNG9
+CFLAGS += -DRUNG9
 endif
 
 ifdef RUNG5
@@ -267,6 +279,20 @@ rung4:
 	@$(MAKE) all RUNG4=1 DEBUG=1
 	@echo ""
 	@echo "  Rung 4 (VFO/settings) built -> $(BIN)"
+
+# Tone squelch: make rung8
+rung8:
+	@$(MAKE) clean
+	@$(MAKE) all RUNG8=1 DEBUG=1
+	@echo ""
+	@echo "  Rung 8 (tone squelch) built -> $(BIN)"
+
+# Factory calibration, read only: make rung9
+rung9:
+	@$(MAKE) clean
+	@$(MAKE) all RUNG9=1 DEBUG=1
+	@echo ""
+	@echo "  Rung 9 (calibration) built -> $(BIN)"
 
 rung5:
 	@$(MAKE) clean

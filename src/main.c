@@ -86,6 +86,12 @@
 #ifdef RUNG7
 #include "tests/rung7.h"
 #endif
+#ifdef RUNG8
+#include "tests/rung8.h"
+#endif
+#ifdef RUNG9
+#include "tests/rung9.h"
+#endif
 #include "kernel/event.h"
 
 /* Boot counter kept in memory that startup does not clear, so a warm reset is
@@ -675,14 +681,14 @@ static void task_encoder(void)
     int8_t dir = encoder_poll();
     if (dir > 0) {
         dbg_puts("[ENC] CW\n");
-#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7)
+#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7) && !defined(RUNG8) && !defined(RUNG9)
         audio_beep_freq(18000, 30);  /* 1800 Hz, 30 ms - rising feel */
 #endif
         event_post(EVT_ENCODER_CW, 1);
         power_reset_idle_timer();
     } else if (dir < 0) {
         dbg_puts("[ENC] CCW\n");
-#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7)
+#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7) && !defined(RUNG8) && !defined(RUNG9)
         audio_beep_freq(12000, 30);  /* 1200 Hz, 30 ms - falling feel */
 #endif
         event_post(EVT_ENCODER_CCW, 1);
@@ -697,14 +703,14 @@ static void task_encoder(void)
  *   PE2 = PTT2 secondary (gpio_modes_init @ 0x0801391C, BINARY_VERIFIED)
  *   PE6 = EXT_PTT        (spk_mute_on_ptt @ 0x08019254, BINARY_VERIFIED)
  * Reports state changes via debug UART. Does NOT activate TX relays. */
-#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7)
+#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7) && !defined(RUNG8) && !defined(RUNG9)
 static uint8_t prev_ptt   = 1;   /* idle HIGH (active-low) */
 static uint8_t prev_ptt2  = 1;
 static uint8_t prev_extptt = 1;
 #endif /* !RUNG1..RUNG5 */
 
 /* Not part of the rung 1 task set -- see src/tests/rung1.c. */
-#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7)
+#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7) && !defined(RUNG8) && !defined(RUNG9)
 static void task_buttons(void)
 {
     uint8_t ptt    = gpio_read_pin(PTT_PORT,     PTT_PIN)     ? 1 : 0;
@@ -729,7 +735,7 @@ static void task_buttons(void)
 #endif /* !RUNG1..RUNG5 */
 
 /* Not part of the rung 1 task set -- see src/tests/rung1.c. */
-#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7)
+#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7) && !defined(RUNG8) && !defined(RUNG9)
 static void task_gps(void)
 {
     gps_process();
@@ -1257,12 +1263,12 @@ int main(void)
  * tuner, and it is the entire point of the overlay.
  * ---------------------------------------------------------------------- */
 
-#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7)
+#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7) && !defined(RUNG8) && !defined(RUNG9)
 static uint16_t ui_current_ch = 1;
 #endif
 
 /* Apply a committed channel selection. */
-#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7)
+#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7) && !defined(RUNG8) && !defined(RUNG9)
 static void ui_commit_channel(uint16_t ch_num)
 {
     ui_current_ch = ch_num;
@@ -1276,7 +1282,7 @@ static void ui_commit_channel(uint16_t ch_num)
 #endif /* !RUNG1..RUNG5 */
 
 /* Not part of the rung 1 task set -- see src/tests/rung1.c. */
-#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7)
+#if !defined(RUNG1) && !defined(RUNG2) && !defined(RUNG3) && !defined(RUNG4) && !defined(RUNG5) && !defined(RUNG6) && !defined(RUNG7) && !defined(RUNG8) && !defined(RUNG9)
 /*
  * Backlight ageing, plus lighting the panel while a signal is present.
  *
@@ -1345,7 +1351,7 @@ static void task_ui(void)
 
 static void app_init(void)
 {
-#if defined(RUNG1) || defined(RUNG2) || defined(RUNG3) || defined(RUNG4) || defined(RUNG5) || defined(RUNG6) || defined(RUNG7)
+#if defined(RUNG1) || defined(RUNG2) || defined(RUNG3) || defined(RUNG4) || defined(RUNG5) || defined(RUNG6) || defined(RUNG7) || defined(RUNG8) || defined(RUNG9)
     /* Rungs 1 and 2 share an init: input devices and power, nothing else.
      * Rung 2 differs only in what it draws -- see src/tests/rung2.c. */
     dbg_puts("[RUNG] app_init: minimal task set\n");
@@ -1369,6 +1375,10 @@ static void app_init(void)
     rung5_init();
 #elif defined(RUNG6)
     rung6_init();
+#elif defined(RUNG8)
+    rung8_init();
+#elif defined(RUNG9)
+    rung9_init();
 #else
     rung7_init();
 #endif
@@ -1393,6 +1403,15 @@ static void app_init(void)
 #elif defined(RUNG6)
     sched_register("rung6",   rung6_display,     TICK_DISPLAY_MS);
     sched_register("rxgate",  rxgate_poll,       TICK_AUDIO_MS);
+#elif defined(RUNG8)
+    sched_register("rung8",   rung8_display,     TICK_DISPLAY_MS);
+    sched_register("rxgate",  rxgate_poll,       TICK_AUDIO_MS);
+    sched_register("cps",     task_cps,          TICK_CPS_MS);
+#elif defined(RUNG9)
+    sched_register("rung9",   rung9_display,     TICK_DISPLAY_MS);
+    /* Programming stays available: a rung you cannot reflash over Bluetooth
+     * is a rung you have to take the radio apart to iterate on. */
+    sched_register("cps",     task_cps,          TICK_CPS_MS);
 #else
     sched_register("rung7",   rung7_display,     TICK_DISPLAY_MS);
     sched_register("rxgate",  rxgate_poll,       TICK_AUDIO_MS);

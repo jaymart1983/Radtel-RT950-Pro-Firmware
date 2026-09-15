@@ -413,6 +413,237 @@ static uint8_t glyph_advance(const font_info_t *info, uint8_t c)
     return (uint8_t)(last + 2);      /* +1 for the column itself, +1 gap */
 }
 
+/* ========================================================================
+ *  font_string_width_prop - width the proportional renderer will actually use.
+ *
+ *  font_string_width multiplies by the cell width, which is right for the
+ *  monospaced path and wrong by a growing margin for this one. Callers that
+ *  decide whether a string fits were measuring one thing and drawing another,
+ *  and dropped text that would have fitted.
+ * ======================================================================== */
+
+/* ========================================================================
+ *  Scaled rendering.
+ *
+ *  WHY
+ *
+ *  This flash holds two ASCII faces, 6x16 and 13x24, and nothing between them.
+ *  Asking for "one size smaller" therefore halved the width, which is why the
+ *  status bar went from crowded to unreadable with no step in between.
+ *
+ *  These draw a glyph at num/den of its stored size, which turns two faces
+ *  into a usable ladder.
+ *
+ *  Downscaling ORs the source pixels that fall inside each destination pixel
+ *  rather than sampling one of them. Nearest-neighbour sampling of one-bit
+ *  text drops whole strokes -- the vertical of an 'l' lands between samples
+ *  and the letter disappears -- and a stroke that survives slightly too thick
+ *  is legible where one that vanishes is not.
+ * ======================================================================== */
+
+static uint8_t glyph_pixel(const font_info_t *info, uint8_t col, uint8_t row)
+{
+    if (info->column_major) {
+        const uint8_t page = (uint8_t)(row >> 3);
+        const uint8_t mask = (uint8_t)(1U << (row & 7));
+        return (glyph_buf[(uint16_t)page * info->char_width + col] & mask)
+               ? 1u : 0u;
+    }
+    {
+        const uint32_t bit = (uint32_t)row * info->char_width + col;
+        return (glyph_buf[bit >> 3] & (uint8_t)(0x80U >> (bit & 7))) ? 1u : 0u;
+    }
+}
+
+static uint8_t load_glyph(const font_info_t *info, uint8_t c)
+{
+    if (c < info->first_char || c > info->last_char)
+        return 0;
+
+    uint16_t read_len = info->bytes_per_glyph;
+    if (read_len > GLYPH_BUF_SIZE)
+        read_len = GLYPH_BUF_SIZE;
+
+    spi_flash_read(info->flash_base
+                   + (uint32_t)(c - info->first_char) * info->bytes_per_glyph,
+                   glyph_buf, read_len);
+
+    const uint16_t render_bytes =
+        (uint16_t)(((uint16_t)info->char_width * info->char_height + 7) >> 3);
+    for (uint16_t i = read_len; i < render_bytes && i < GLYPH_BUF_SIZE; i++)
+        glyph_buf[i] = 0;
+
+    return 1;
+}
+
+void font_draw_char_scaled(font_id_t font, uint16_t x, uint16_t y, char ch,
+                           uint16_t fg_color, uint16_t bg_color,
+                           uint8_t num, uint8_t den)
+{
+    const font_info_t *info = font_get_info(font);
+    const uint8_t c = (uint8_t)ch;
+
+    const uint16_t dw = (uint16_t)(((uint16_t)info->char_width  * num) / den);
+    const uint16_t dh = (uint16_t)(((uint16_t)info->char_height * num) / den);
+
+    if (!dw || !dh)
+        return;
+
+    if ((c == ' ' && info->first_char > ' ') || !load_glyph(info, c)) {
+        lcd_fill_rect(x, y, dw, dh, bg_color);
+        return;
+    }
+
+    lcd_set_window(x, y, (uint16_t)(x + dw - 1), (uint16_t)(y + dh - 1));
+    lcd_gram_write();
+
+    for (uint16_t dy = 0; dy < dh; dy++) {
+        /* The source rows this destination row covers. Always at least one,
+         * so an upscale maps to a single source row and a downscale ORs the
+         * band it stands for. */
+        uint16_t r0 = (uint16_t)(((uint32_t)dy * den) / num);
+        uint16_t r1 = (uint16_t)(((uint32_t)(dy + 1) * den) / num);
+        if (r1 <= r0) r1 = (uint16_t)(r0 + 1);
+        if (r1 > info->char_height) r1 = info->char_height;
+
+        for (uint16_t dx = 0; dx < dw; dx++) {
+            uint16_t c0 = (uint16_t)(((uint32_t)dx * den) / num);
+            uint16_t c1 = (uint16_t)(((uint32_t)(dx + 1) * den) / num);
+            if (c1 <= c0) c1 = (uint16_t)(c0 + 1);
+            if (c1 > info->char_width) c1 = info->char_width;
+
+            uint8_t on = 0;
+            for (uint16_t r = r0; r < r1 && !on; r++)
+                for (uint16_t cc = c0; cc < c1 && !on; cc++)
+                    on = glyph_pixel(info, (uint8_t)cc, (uint8_t)r);
+
+            const uint16_t px = on ? fg_color : bg_color;
+            lcd_write_data((uint8_t)(px >> 8));
+            lcd_write_data((uint8_t)(px & 0xFF));
+        }
+    }
+}
+
+/*
+ * One pixel of air between glyphs.
+ *
+ * The stored faces carry their own side bearing inside the cell. Scaling
+ * shrinks that along with everything else, so at three quarters a 13 px cell
+ * loses a quarter of its gap as well as a quarter of its letter, and the text
+ * closes up. Adding the column back outside the scale keeps the spacing where
+ * the face's designer put it.
+ */
+/*
+ * Wider glyphs need more air, not the same air.
+ *
+ * A single column is right at six pixels and visibly tight by nine: the gap
+ * the face's designer drew is a proportion of the letter, and scaling shrinks
+ * it along with the letter. One pixel back is enough for the small end, two
+ * for anything from nine pixels up.
+ */
+static uint8_t scaled_tracking(uint16_t dw)
+{
+    return (dw >= 9u) ? 2u : 1u;
+}
+
+void font_draw_string_scaled(font_id_t font, uint16_t x, uint16_t y,
+                             const char *str, uint16_t fg_color,
+                             uint16_t bg_color, uint8_t num, uint8_t den)
+{
+    const font_info_t *info = font_get_info(font);
+    const uint16_t dw = (uint16_t)(((uint16_t)info->char_width * num) / den);
+    const uint16_t dh = (uint16_t)(((uint16_t)info->char_height * num) / den);
+
+    while (*str && (uint16_t)(x + dw) <= LCD_WIDTH) {
+        font_draw_char_scaled(font, x, y, *str++, fg_color, bg_color, num, den);
+        x = (uint16_t)(x + dw);
+
+        const uint8_t tr = scaled_tracking(dw);
+        if ((uint16_t)(x + tr) <= LCD_WIDTH)
+            lcd_fill_rect(x, y, tr, dh, bg_color);
+        x = (uint16_t)(x + tr);
+    }
+}
+
+/*
+ * Proportional, scaled.
+ *
+ * Without this the scaled sizes fall back to the monospaced path, which is
+ * where the full-cell gap around a period comes from: '.' is drawn in a 13 px
+ * cell because that is what the cell is, not because the glyph is that wide.
+ */
+void font_draw_string_scaled_prop(font_id_t font, uint16_t x, uint16_t y,
+                                  const char *str, uint16_t fg_color,
+                                  uint16_t bg_color, uint8_t num, uint8_t den)
+{
+    const font_info_t *info = font_get_info(font);
+    const uint16_t dh = (uint16_t)(((uint16_t)info->char_height * num) / den);
+
+    if (!info->column_major) {
+        font_draw_string_scaled(font, x, y, str, fg_color, bg_color, num, den);
+        return;
+    }
+
+    while (*str) {
+        const uint8_t  c   = (uint8_t)*str++;
+        const uint16_t cw  = (uint16_t)(((uint16_t)info->char_width * num) / den);
+        const uint16_t adv = (uint16_t)(((uint16_t)glyph_advance(info, c) * num)
+                                        / den) + scaled_tracking(cw);
+
+        if ((uint16_t)(x + adv) > LCD_WIDTH)
+            break;
+
+        font_draw_char_scaled(font, x, y, (char)c, fg_color, bg_color, num, den);
+
+        /* Blank the trimmed tail so a wider glyph drawn here before cannot
+         * leave fragments behind when the text is redrawn in place. */
+        if (adv < cw)
+            lcd_fill_rect((uint16_t)(x + adv), y,
+                          (uint16_t)(cw - adv), dh, bg_color);
+        else if (adv > cw)
+            lcd_fill_rect((uint16_t)(x + cw), y,
+                          (uint16_t)(adv - cw), dh, bg_color);
+
+        x = (uint16_t)(x + adv);
+    }
+}
+
+uint16_t font_string_width_scaled_prop(font_id_t font, const char *str,
+                                       uint8_t num, uint8_t den)
+{
+    const font_info_t *info = font_get_info(font);
+    uint16_t w = 0;
+
+    const uint16_t dw = (uint16_t)(((uint16_t)info->char_width * num) / den);
+    const uint8_t  tr = scaled_tracking(dw);
+
+    if (!info->column_major) {
+        while (*str++) w = (uint16_t)(w + dw + tr);
+        return w;
+    }
+
+    while (*str)
+        w = (uint16_t)(w
+            + ((uint16_t)glyph_advance(info, (uint8_t)*str++) * num) / den
+            + tr);
+
+    return w;
+}
+
+uint16_t font_string_width_prop(font_id_t font, const char *str)
+{
+    const font_info_t *info = font_get_info(font);
+    uint16_t w = 0;
+
+    if (!info->column_major)
+        return font_string_width(font, str);
+
+    while (*str)
+        w = (uint16_t)(w + glyph_advance(info, (uint8_t)*str++));
+
+    return w;
+}
+
 void font_draw_string_prop(font_id_t font, uint16_t x, uint16_t y,
                            const char *str, uint16_t fg_color,
                            uint16_t bg_color)

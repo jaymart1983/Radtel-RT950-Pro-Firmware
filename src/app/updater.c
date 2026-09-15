@@ -101,7 +101,20 @@ static uint8_t  have_key;
  * Buffering first means the flash pass runs with no UART traffic in flight and
  * no timing relationship between the two. 56 KB is comfortably more than the
  * full firmware (~48 KB) and leaves ample stack in the 96 KB of SRAM. */
-#define IMG_MAX  (56u * 1024u)
+/*
+ * The whole image is buffered in RAM before any of it is written, so this is a
+ * hard ceiling on firmware size -- and it is silent until you cross it. At 56
+ * KB the build fitted exactly; the next kilobyte made the final block overrun
+ * this buffer and the radio answered RESULT_LEN_ERR, which the host reports as
+ * "Wrong data length". That reads as a corrupted transfer, and it survives
+ * every retry and both transports, because nothing was wrong with the link.
+ *
+ * 64 KB against 96 KB of SRAM leaves roughly 15 KB for the stack with the rest
+ * of bss where it currently sits. Raise it further only after checking that
+ * headroom: overrunning the stack here is a hang during a flash write, which
+ * is the worst place in the firmware to have one.
+ */
+#define IMG_MAX  (64u * 1024u)
 static uint8_t  img[IMG_MAX];
 static uint32_t img_blocks;
 
