@@ -21,20 +21,27 @@ side; see [research/README.md](research/README.md).
 ## Status
 
 > [!WARNING]
-> Work in progress. The receiver works and the radio can be flashed over
-> Bluetooth, but this is bring-up firmware, not a daily driver. It does not
-> transmit.
+> Work in progress. The radio receives, can be flashed over Bluetooth, and has a
+> working operating screen, but this is bring-up firmware, not a daily driver. It
+> does not transmit.
 
 Development follows a test ladder: each rung is built, flashed, and verified on
-real hardware before the next one is written. Rungs 1-5 have passed.
+real hardware before it counts as passed. Rungs 1-5 have passed. Rung 7 is the
+operating firmware and is in hardware testing. Rungs 8 and 9 are built and
+waiting on their hardware tests. [docs/status.md](docs/status.md) is the detailed
+record.
 
-| # | Rung | Proves |
-|---|---|---|
-| 1 | Scheduler + inputs | Tasks dispatch; keypad and encoder produce events |
-| 2 | Display from events | The event path drives the screen |
-| 3 | Channel store | 990-channel table decodes against known values |
-| 4 | VFO + settings | Wear-levelled config reads back real frequencies |
-| 5 | Receiver | Tunes a real channel; audible audio from a real transmission |
+| # | Rung | Proves | State |
+|---|---|---|---|
+| 1 | Scheduler + inputs | Tasks dispatch; keypad and encoder produce events | Passed |
+| 2 | Display from events | The event path drives the screen | Passed |
+| 3 | Channel store | 990-channel table decodes against known values | Passed |
+| 4 | VFO + settings | Wear-levelled config reads back real frequencies | Passed |
+| 5 | Receiver | Tunes a real channel; audible audio from a real transmission | Passed |
+| 6 | Operating screen | A drivable radio built only on verified code | Superseded by rung 7 |
+| 7 | Full operation | VFO and memory, three radios, menus, channels, zones, scan, naming | In hardware testing |
+| 8 | Tone squelch | CTCSS enable, rejection of the wrong tone, the detect flag | Built, not yet tested |
+| 9 | Factory calibration | The calibration region is present and decodes; read only | Built, not yet tested |
 
 ### Confirmed On Hardware
 
@@ -43,7 +50,9 @@ real hardware before the next one is written. Rungs 1-5 have passed.
 - **Inputs**: keypad, rotary encoder (EXTI both-edge quadrature), side keys,
   power knob
 - **SPI flash**: full 4 MB map; channel table, VFO records, settings, fonts
-- **Receiver**: BK4829 tunes and demodulates real traffic with audible audio
+- **Receiver**: BK4829 tunes and demodulates real traffic with audible audio. The
+  RF relay and LNA for the band (PE13 UHF, PE12 VHF, PB0) are selected on every
+  tune; without them register 0x67 reads zero and nothing is heard
 - **Bluetooth**: firmware flashing over BLE, 27 KB in 7-8 s, no cable
 - **Power saving**: backlight and keypad illumination blank on an idle timeout;
   green LED heartbeat while dark
@@ -51,30 +60,38 @@ real hardware before the next one is written. Rungs 1-5 have passed.
 
 ### Known Issues
 
-- **Audio quality is poor on some channels.** The wide/narrow bandwidth flag is
-  read from flash but never programmed into the BK4829, so every channel
-  receives at one fixed bandwidth. Leading suspect.
+- **Switching the radio off under this firmware has drained a full battery
+  overnight.** The bootloader leaves the watchdog running, it keeps running in
+  sleep, and each watchdog reset booted the radio fully before it noticed the
+  switch was off. A fix is in: the radio now goes straight back to sleep at the
+  top of boot and stretches the watchdog to its longest period. It has not been
+  verified on hardware, so until it is, do not leave this firmware on a radio
+  with the battery in.
+- Tone squelch register values come from disassembly of the OEM firmware and have
+  not yet been tested on the radio (rung 8)
 - AGC and calibration registers are hardcoded where the OEM loads per-radio
   calibration from flash
+- The in-app updater buffers the whole image in RAM, so firmware larger than
+  64 KB cannot be flashed through it
 - Case runs warm after extended use
 - FONT_DISPLAY base address unconfirmed
 - SI4732 identity unresolved (PN reads 0x3F)
 
 ### Not Started
 
-- **Transmit.** Rung 5 deliberately never keys the PA: it is legally regulated,
-  it can damage a PA driven into a bad load, and the calibration data that
-  gives power settings their meaning has not been validated. TX gets its own
-  rung, entered deliberately, after receive is fully trusted.
+- **Transmit.** No rung keys the PA: it is legally regulated, it can damage a PA
+  driven into a bad load, and the calibration data that gives power settings
+  their meaning has not been validated. TX gets its own rung, entered
+  deliberately, after receive is fully trusted.
 - Bluetooth audio streaming (data bridge only)
 - Voice prompts (tone patterns only)
 
 ### Larger Untested Surface
 
-A great deal of application code exists from earlier work -- menus, scanner,
-APRS, DTMF, CTCSS/DCS, GPS, SI4732, cross-band repeat, spectrum analyzer. It
-compiles and is roughly code-complete, but it has not been through the ladder
-and should be treated as unverified until it has.
+A great deal of application code exists from earlier work -- APRS, DTMF, DCS,
+GPS, SI4732, cross-band repeat, spectrum analyzer, and the original menu and
+scanner modules. It compiles and is roughly code-complete, but it has not been
+through the ladder and should be treated as unverified until it has.
 
 ### Example Hardware Test
 

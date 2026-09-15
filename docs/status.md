@@ -51,6 +51,21 @@ regulated, it can damage a PA driven into a bad load, and the calibration data
 that gives a power setting its meaning has not been validated. Transmit gets
 its own rung, entered deliberately, after receive is fully trusted.
 
+Rung 6, operating screen and settings menu, built only on verified code. It was
+superseded by rung 7 rather than passed in its own right.
+
+Rung 7, full operation. VFO and memory modes on three radios, the menus, the
+channel browser, zones, scanning and multi-tap naming. It is the firmware in day
+to day hardware testing. Reception on it is confirmed, including after a cold
+power cycle, now that the RF relays are selected on every tune.
+
+Rung 8, tone squelch. Built and not yet tested. It steps through five phases,
+and the one that matters is squelch staying shut on a signal carrying the wrong
+tone, because an enable that never rejects anything looks like success. Its RF
+front end is confirmed live by register capture.
+
+Rung 9, factory calibration, read only. Built and not yet tested.
+
 ## Verified On Hardware
 
 Display. ST7789V 240x320 over an 8080 parallel bus. Fonts are read from SPI
@@ -282,12 +297,20 @@ cannot run it whatever browser is installed.
 
 ## Open Issues
 
-Audio quality is poor on some channels. The leading suspect is that the channel
-bandwidth flag is never programmed into the BK4829. It is parsed from flash,
-displayed on screen and stored in VFO state, but no code writes it to the chip,
-so every channel receives at whatever fixed value the initialisation table
-sets. A receiver stuck wide on a narrow signal is quiet, and stuck narrow on a
-wide signal distorts, and both symptoms have been reported.
+Switching off under this firmware drained a full battery overnight. The
+bootloader starts the independent watchdog, it keeps counting in STOP mode, and
+nothing fed it while asleep, so it reset the radio every few seconds. Each reset
+re-latched the power hold on PB9 and ran a full boot, display and splash
+included, before the power knob check sent it back to sleep. The fix, not yet
+verified on hardware: power_off() leaves a marker in .noinit memory, and
+power_boot_check() at the very top of main() goes straight back to sleep if the
+marker is present and the switch still reads off; the watchdog is also set to
+its longest period, roughly 26 seconds, before sleeping. The next real boot
+prints how many times sleep was re-entered, which is how to verify it.
+
+The splash image in the radio's flash still carries a baked in LOADING caption
+from before the firmware drew its own. A regenerated image without it is built
+locally; until it is written to the radio, both captions appear.
 
 AGC and calibration registers are hardcoded in the initialisation table where
 the OEM loads per radio calibration from flash. Registers 0x49, 0x4A, 0x7E,
@@ -399,8 +422,9 @@ correctly and heard nothing -- which reads as a driver fault, not a missing
 call, and sent the search in the wrong direction twice.
 
 It is now src/app/rx_path.c, one documented function, callable from anywhere.
-Rung 5 and rung 7 still have their own copies and should be migrated onto it;
-until they are, this file is the definition and those are duplicates.
+Rung 7 and rung 8 call it. Rung 5 still has its own copy, which pairs the GPIO
+work with its own audio and chip initialisation, so it stays as the separate,
+verified reference rather than being migrated.
 
 The general lesson: if a thing is only correct in one file, it is not
 documented, it is remembered. Anything a future rung will need has to be
