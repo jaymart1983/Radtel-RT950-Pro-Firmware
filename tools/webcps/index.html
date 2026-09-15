@@ -1,0 +1,316 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RT-950 Pro Config</title>
+<style>
+  :root {
+    --bg: #101216; --panel: #191d24; --line: #2b313b;
+    --fg: #e7ebf0; --dim: #8c95a3; --accent: #3d9fff; --ok: #34c759;
+    --warn: #ffcc00; --bad: #ff453a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.45 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--panel);
+           border-bottom: 1px solid var(--line); padding: 10px 14px;
+           display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .grow { flex: 1; }
+  button { background: var(--accent); color: #04121f; border: 0; border-radius: 8px;
+           padding: 9px 14px; font-size: 15px; font-weight: 600; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--fg);
+                 border: 1px solid var(--line); font-weight: 500; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  main { padding: 14px; max-width: 900px; margin: 0 auto; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tabs button { background: transparent; border: 1px solid var(--line);
+                 color: var(--dim); font-weight: 500; }
+  .tabs button[aria-selected="true"] { color: var(--fg); border-color: var(--accent); }
+  section { display: none; }
+  section.on { display: block; }
+  .card { background: var(--panel); border: 1px solid var(--line);
+          border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+  .status { font-size: 13px; color: var(--dim); }
+  .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px;
+          border: 1px solid var(--line); color: var(--dim); }
+  .pill.ok  { color: var(--ok);  border-color: var(--ok); }
+  .pill.bad { color: var(--bad); border-color: var(--bad); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--dim); font-weight: 500; font-size: 12px;
+       text-transform: uppercase; letter-spacing: .04em; }
+  td input { width: 100%; background: #0d1015; color: var(--fg);
+             border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px;
+             font: inherit; font-size: 13px; }
+  pre#log { background: #0d1015; border: 1px solid var(--line); border-radius: 8px;
+            padding: 10px; font-size: 12px; max-height: 220px; overflow: auto;
+            white-space: pre-wrap; margin: 0; color: var(--dim); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  label.field { display: block; margin-bottom: 10px; }
+  label.field span { display: block; font-size: 12px; color: var(--dim);
+                     margin-bottom: 4px; }
+  label.field select, label.field input {
+      width: 100%; background: #0d1015; color: var(--fg);
+      border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: inherit; }
+  .note { font-size: 13px; color: var(--dim); }
+  .warnbox { border-left: 3px solid var(--warn); padding-left: 10px; }
+  .swatch { width: 26px; height: 26px; border-radius: 6px;
+            border: 1px solid var(--line); }
+  @media (max-width: 600px) {
+    .hide-sm { display: none; }
+    main { padding: 10px; }
+  }
+</style>
+
+<header>
+  <h1>RT-950 Pro</h1>
+  <span id="conn" class="pill">not connected</span>
+  <span id="model" class="pill hide-sm"></span>
+  <span class="grow"></span>
+  <button id="btnConnect">Connect</button>
+  <button id="btnDisconnect" class="ghost" disabled>Disconnect</button>
+</header>
+
+<main>
+  <div id="unsupported" class="card warnbox" hidden>
+    <strong>This browser cannot talk to the radio.</strong>
+    <p class="note">
+      Web Bluetooth is available in Chrome and Edge on desktop, and Chrome on
+      Android. It is not implemented in Safari, and every browser on iOS uses
+      Safari's engine, so an iPhone or iPad cannot run this regardless of which
+      browser is installed. The page also has to be served over https or from
+      localhost.
+    </p>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true"  data-tab="channels">Channels</button>
+    <button role="tab" aria-selected="false" data-tab="settings">Settings</button>
+    <button role="tab" aria-selected="false" data-tab="theme">Theme</button>
+    <button role="tab" aria-selected="false" data-tab="log">Log</button>
+  </div>
+
+  <section id="tab-channels" class="on">
+    <div class="card">
+      <div class="row">
+        <label class="field" style="flex:1;min-width:120px">
+          <span>Read from</span><input id="chFrom" type="number" value="1" min="1" max="990">
+        </label>
+        <label class="field" style="flex:1;min-width:120px">
+          <span>to</span><input id="chTo" type="number" value="32" min="1" max="990">
+        </label>
+      </div>
+      <div class="row">
+        <button id="btnRead" disabled>Read</button>
+        <button id="btnWrite" class="ghost" disabled>Write changed</button>
+        <button id="btnCsv" class="ghost" disabled>Export CHIRP CSV</button>
+        <span id="chStatus" class="status"></span>
+      </div>
+      <p class="note">
+        Reading a wide range takes a while: each record is a separate request
+        over a link capped at 20 bytes a write.
+      </p>
+    </div>
+    <div class="card" style="overflow-x:auto">
+      <table id="chTable">
+        <thead><tr>
+          <th>#</th><th>Name</th><th>RX MHz</th><th>TX MHz</th>
+          <th>Tone</th><th class="hide-sm">BW</th><th class="hide-sm">Scan</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="tab-settings">
+    <div class="card">
+      <p class="note">
+        Radio settings live in the wear levelled configuration region rather
+        than in the channel table, and this tool does not decode that region
+        yet. Reading it is safe; writing a structure that has not been proved
+        against the firmware is how a radio stops booting, so the editor stays
+        out until the layout is verified against src/app/settings.c the same way
+        the channel table was.
+      </p>
+    </div>
+  </section>
+
+  <section id="tab-theme">
+    <div class="card">
+      <p class="note">
+        The radio's sizes and colours are the tokens in include/app/theme.h.
+        Building a theme here means producing that set of values and sending it
+        to the radio, which needs somewhere on the radio to store it first. Once
+        the theme lives in flash rather than in RAM defaults, this becomes an
+        editor for it.
+      </p>
+      <div class="row" style="margin-top:10px">
+        <div class="swatch" style="background:#3d9fff"></div>
+        <span class="note">value blue</span>
+        <div class="swatch" style="background:#07e8"></div>
+        <span class="note">changed green</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-log">
+    <div class="card"><pre id="log"></pre></div>
+  </section>
+</main>
+
+<script type="module">
+import { Rt950, decodeChannel, encodeChannel, toChirpCsv,
+         CHANNEL_BASE, CHANNEL_SIZE } from './rt950.js';
+
+const $ = (id) => document.getElementById(id);
+const radio = new Rt950();
+let channels = [];      /* index -> decoded record or null */
+let dirty = new Set();
+
+radio.onLog = (m) => {
+  $('log').textContent += m + '\n';
+  $('log').scrollTop = $('log').scrollHeight;
+};
+
+if (!navigator.bluetooth) {
+  $('unsupported').hidden = false;
+  $('btnConnect').disabled = true;
+}
+
+document.querySelectorAll('.tabs button').forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll('.tabs button')
+      .forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    document.querySelectorAll('section')
+      .forEach((s) => s.classList.toggle('on', s.id === 'tab-' + b.dataset.tab));
+  };
+});
+
+function setConnected(on, identified) {
+  $('conn').textContent = on ? 'connected' : 'not connected';
+  $('conn').className = 'pill' + (on ? ' ok' : '');
+  $('model').textContent = radio.model ? radio.model : '';
+  $('model').className = 'pill hide-sm' + (identified ? ' ok' : (on ? ' bad' : ''));
+  $('btnDisconnect').disabled = !on;
+  $('btnRead').disabled = !on;
+  /* Writing is gated on the model reply, not merely on being connected. */
+  $('btnWrite').disabled = !identified;
+}
+
+$('btnConnect').onclick = async () => {
+  try {
+    const name = await radio.pick();
+    radio.onLog(`picked ${name}`);
+    await radio.connect();
+    await radio.authenticate(2);
+    const ok = await radio.openSession();
+    setConnected(true, ok);
+    if (!ok) alert(
+      `Connected, but the device reported its model as "${radio.model}".\n\n` +
+      'Reading is still allowed. Anything that writes a vendor specific ' +
+      'structure is blocked, because writing those to something that is not ' +
+      'an RT-950 Pro can leave it unable to boot.');
+  } catch (e) {
+    radio.onLog('error: ' + e.message);
+    alert(e.message);
+  }
+};
+
+$('btnDisconnect').onclick = async () => {
+  await radio.endSession();
+  if (radio.device?.gatt.connected) radio.device.gatt.disconnect();
+  setConnected(false, false);
+};
+
+$('btnRead').onclick = async () => {
+  const from = Math.max(1, +$('chFrom').value);
+  const to   = Math.min(990, +$('chTo').value);
+  const body = $('chTable').querySelector('tbody');
+  body.innerHTML = '';
+  dirty.clear();
+
+  for (let n = from; n <= to; n++) {
+    $('chStatus').textContent = `reading ${n} of ${to}`;
+    let raw;
+    try {
+      raw = await radio.readFlash(CHANNEL_BASE + (n - 1) * CHANNEL_SIZE,
+                                  CHANNEL_SIZE);
+    } catch (e) {
+      radio.onLog(`channel ${n}: ${e.message}`);
+      break;
+    }
+    channels[n - 1] = decodeChannel(raw);
+    body.appendChild(rowFor(n, channels[n - 1]));
+  }
+  $('chStatus').textContent = `read ${from} to ${to}`;
+  $('btnCsv').disabled = false;
+};
+
+function cell(value, oninput) {
+  const td = document.createElement('td');
+  const i = document.createElement('input');
+  i.value = value;
+  i.oninput = () => oninput(i.value);
+  td.appendChild(i);
+  return td;
+}
+
+function rowFor(n, ch) {
+  const tr = document.createElement('tr');
+  const num = document.createElement('td');
+  num.textContent = n;
+  tr.appendChild(num);
+
+  if (!ch) {
+    const td = document.createElement('td');
+    td.colSpan = 6;
+    td.className = 'status';
+    td.textContent = 'empty';
+    tr.appendChild(td);
+    return tr;
+  }
+
+  const mark = () => dirty.add(n);
+  tr.appendChild(cell(ch.name, (v) => { ch.name = v; mark(); }));
+  tr.appendChild(cell((ch.rxHz / 1e6).toFixed(4),
+                      (v) => { ch.rxHz = Math.round(parseFloat(v) * 1e6); mark(); }));
+  tr.appendChild(cell((ch.txHz / 1e6).toFixed(4),
+                      (v) => { ch.txHz = Math.round(parseFloat(v) * 1e6); mark(); }));
+  tr.appendChild(cell(ch.ctcssTx ?? '',
+                      (v) => { ch.ctcssTx = v === '' ? null : +v;
+                               ch.ctcssRx = ch.ctcssTx; mark(); }));
+
+  const bw = document.createElement('td');
+  bw.className = 'hide-sm';
+  bw.textContent = ch.wide ? 'wide' : 'narrow';
+  tr.appendChild(bw);
+
+  const sc = document.createElement('td');
+  sc.className = 'hide-sm';
+  sc.textContent = ch.scanAdd ? 'yes' : 'no';
+  tr.appendChild(sc);
+  return tr;
+}
+
+$('btnWrite').onclick = async () => {
+  if (!radio.identified) return;
+  if (!dirty.size) { alert('Nothing changed.'); return; }
+  if (!confirm(`Write ${dirty.size} channel(s) to the radio?`)) return;
+
+  for (const n of [...dirty].sort((a, b) => a - b)) {
+    $('chStatus').textContent = `writing ${n}`;
+    await radio.writeFlash(CHANNEL_BASE + (n - 1) * CHANNEL_SIZE,
+                           encodeChannel(channels[n - 1]));
+  }
+  $('chStatus').textContent = `wrote ${dirty.size} channel(s)`;
+  dirty.clear();
+};
+
+$('btnCsv').onclick = () => {
+  const blob = new Blob([toChirpCsv(channels)], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'rt950-channels.csv';
+  a.click();
+};
+</script>

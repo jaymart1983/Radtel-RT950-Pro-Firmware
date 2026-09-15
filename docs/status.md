@@ -166,6 +166,120 @@ state exposes the transient the delay hides.
 Copying the OEM's end state without its timing is the same error as adopting the
 RT-900's AGC values: correct in its original context, wrong in ours.
 
+## Findings From The Radio, Not From Headers
+
+Two things were settled this session by reading the radio rather than reasoning
+about it, and both had been wrong in a way that looked right.
+
+Zone names are at 0x00C000, ten of them at a 16 byte pitch, 12 bytes of text,
+0xFF padded, reading ZoneOne through ZoneTen. A dump over the Bluetooth CPS
+link confirms it. The competing address 0xA200 comes from Radtel's RT-900
+source, which is a different radio; 0xA200 is erased here.
+
+Which zone a channel belongs to is still unknown. The map region at 0x00D000 is
+entirely erased on the test radio and nothing else found so far carries the
+assignment, so the interface leaves the zone line blank rather than defaulting
+to zone one. The way to settle it is the method that established the channel
+table: make an assignment with the vendor CPS, dump, and diff.
+
+The host side CPS tools were decrypting wrongly. cps_xor in the firmware skips
+a byte when the key byte is a space, or when the byte is 0x00, 0xFF, equal to
+the key byte, or its complement. tools/ble_dump.py and the web config tool both
+applied a plain XOR. Because the key in use has a space at index 0, every fourth
+byte came back altered by 0x20 -- which for text is a case flip, so the zone
+names read "zonethreE" and it looked like a font or case bug rather than a
+decryption one. Both tools now mirror the firmware.
+
+## Register 0x51, And Why The Radio Went Deaf
+
+Recorded in full because it was misdiagnosed twice and the evidence to get it
+right was already in the tree.
+
+The symptom was a radio that received nothing at all. The cause was that tone
+handling had been added to apply_settings, so register 0x51 was written on
+every tune and every channel change. Both values it can write are wrong:
+
+    0x51 = 0x904A   enables the decoder.  ABSENT from V0.27 and V0.29.
+    0x51 = 0x0300   written by disable.   Present -- but src/app/cps.c writes
+                                          exactly this value, commented
+                                          "mute RF while programming".
+
+So the enable value is fabricated, and the disable value is the OEM's RF mute.
+Putting either on the tuning path silences the receiver permanently.
+
+An earlier version of the same function also did a read-modify-write clearing
+bit 15 of register 0x37, commented "sub-audio enable". 0x37 is the power and
+DSP control register. That write is gone and nothing replaces it.
+
+Three process failures, all of them ones this project had already written down:
+
+Register values were changed twice on reasoning rather than by bisecting. The
+second change broke something that had been working. Building rung 5 -- the
+verified receive-only ladder rung -- answered in one flash which side of the
+code the fault was on, and should have been the first move rather than the
+third.
+
+"Present" was treated as "correct". verify_registers.py exists precisely
+because present is weak evidence and absent is strong, and the tool's own
+documentation says so. 0x0300 being present in the OEM says nothing about what
+it does there.
+
+The answer was already in the repository. A grep for the value would have found
+cps.c writing it as a mute, with a comment saying so.
+
+Tone squelch is therefore unimplemented rather than broken: the tone is stored
+and displayed and never programmed, and the tone scan is inert and shows N/A.
+Both wait on finding the real enable and disable values in the OEM.
+
+## Fonts And Sizing
+
+The flash holds two ASCII faces, 6x16 and 13x24, and nothing between them.
+FONT_SMALL is an alias of the 6x16 face; FONT_DISPLAY is 32x48, digits only,
+and unverified. So a built in size step is more than double, which made "a
+little smaller" impossible to honour.
+
+There is now a scaling renderer that draws either face at num/den of its stored
+size, giving an eleven rung ladder from 6x12 to 26x48. Downscaling ORs the
+source pixels covered by each destination pixel rather than sampling one of
+them: sampling one bit text drops whole strokes, and a stroke slightly too
+thick is legible where a missing one is not. Scaled text gets a pixel of
+tracking added outside the scale, because the face's own side bearing shrinks
+with everything else.
+
+Sizes live in RAM and are set from a TEXT SIZE list on the radio, so trying one
+costs a knob turn rather than a flash cycle. include/app/theme.h holds the
+tokens; layout is computed from them rather than written down, after a session
+where raising one font size left the battery overlapping the first row and the
+signal bar outside its panel.
+
+The OEM has more real faces than are used: the CJK tables carry fullwidth Latin
+in GB2312 row 0xA3. Adopting those needs the glyph addressing proved against a
+named character on the radio first, because font geometry has produced
+convincing wrong output in this project three separate times.
+
+## Redraw
+
+Moving a menu highlight used to clear the whole list panel and repaint every
+row, and each row was blanked with a fill before its text was drawn, so the
+reader saw a black row for a frame before the new content landed. Neither is
+needed: the glyph renderer paints each character's own background and the
+strings are padded to the column width, so a row clears itself by being drawn.
+Selection movement now redraws two rows, a value change redraws one, and a full
+repaint happens only when the view scrolls or the structure changes.
+
+## Configuration Tool
+
+tools/webcps is a browser based CPS speaking the same protocol as cps_flash.py
+and src/app/cps.c over Web Bluetooth. It connects, authenticates the module,
+opens a session, reads and writes channel records, and exports CHIRP CSV.
+Writes of vendor specific structures are refused unless the radio answered the
+model exchange with RT-950, because PROGRAMBT9000U is shared across this family
+and a successful handshake does not identify what answered.
+
+Web Bluetooth is Chrome and Edge on desktop and Chrome on Android. It is not in
+Safari, and every browser on iOS uses Safari's engine, so iPhones and iPads
+cannot run it whatever browser is installed.
+
 ## Open Issues
 
 Audio quality is poor on some channels. The leading suspect is that the channel
@@ -191,6 +305,13 @@ The case runs warm after extended use.
 The residual tail on unkey is very short but not silent. The stock firmware has
 none, so it is reachable.
 
+The zone to channel assignment is undecoded, so the zone line on the main
+screen is always blank.
+
+Radio settings still live in the wear levelled configuration region, whose
+layout has not been proved for writing, so the web tool reads but does not edit
+them.
+
 FONT_DISPLAY base address is unconfirmed.
 
 The SI4732 reports a part number of 0x3F, which is not a documented value.
@@ -206,11 +327,93 @@ Bluetooth audio. The module is used as a data bridge only.
 
 Voice prompts. Tone patterns only.
 
+## The RF Receive Relays, And Why Reception Kept Coming And Going
+
+The single most expensive thing found so far, because it presented as
+intermittent and therefore as several unrelated faults.
+
+Two GPIO pins decide whether anything reaches the front end at all:
+
+    PE13   U6R_EN, the UHF receive relay   (PE12 is the VHF one)
+    PB0    V3R_EN, the LNA
+
+With them clear, the chip can be perfectly configured -- REG_30 = 0xBFF1 (RX
+on), correct frequency in 0x38/0x39, correct bandwidth in 0x43, correct AF
+routing in 0x47/0x48 -- and register 0x67 reads 0x0000. Not a low noise floor.
+Zero. Nothing is arriving.
+
+Only rung 5 ever set them. Every other build inherited whatever state boot left
+behind.
+
+WHY IT LOOKED INTERMITTENT
+
+GPIO state survives the software reset the updater uses. So flashing rung 5,
+which sets the relays, and then flashing rung 7 on top left the relays set and
+rung 7 appeared to receive perfectly. A cold power cycle cleared them and the
+same image was deaf. That is why reception was repeatedly "fixed" and
+repeatedly came back broken with no change that could account for it, and why
+several register-level guesses were made chasing a fault that was never in the
+registers.
+
+HOW IT WAS FOUND
+
+By capturing the same register and GPIO dump from a build that receives and one
+that does not, and diffing. Every chip register was identical. The entire
+difference was GPIOE bit 13 and GPIOB bit 0:
+
+    rung 5 (hears)      E=0xA9FF  B=0x13B9  67=0x8A     <- live RSSI
+    rung 7/8 (deaf)     E=0x89FF  B=0x13B8  67=0x0000
+
+That comparison took one flash each and should have been the first move rather
+than the fifth. Four rounds of reasoning about driver code preceded it, each
+plausible and each wrong, because the fault was not in the code being reasoned
+about.
+
+The relay selection now lives in rx_path_receive() and is applied on every
+tune, since the band decides which relay and a retune can cross the boundary.
+
+## Receiving: One Function, Not Four Scattered Calls
+
+Written down because it was not, and that cost a rung.
+
+Bringing this radio into receive takes four things, and only one of them is
+obvious:
+
+  1. Tune chip 0.
+  2. Enable chip 0's receiver and route its audio out. Tuning alone reports a
+     frequency and demodulates nothing.
+  3. Silence chip 1. Two BK4829s share one audio bus; the untuned one mixes
+     into the speaker unless its 0x47 and 0x48 are zeroed.
+  4. Select the RF relay for the band. PE13 for UHF, PE12 for VHF. On UHF with
+     the VHF path selected, RSSI sits at a false floor around 0x37-0x3B instead
+     of 0x73-0x7B, which looks like poor sensitivity rather than a wrong relay.
+
+Plus PC12 HIGH to route BK4829 audio to the speaker rather than the DAC beep
+path, and PE4 for the amplifier rail. PE7 must be LOW: main.c's comment saying
+HIGH means "RX/speaker mode" is wrong for this path and HIGH kills reception.
+
+All of that lived inside one static function in src/tests/rung5.c. Rung 5
+worked; nothing else could use what made it work without copying it. Writing
+rung 8 from scratch reproduced step 1 and missed 2, 3 and 4, so it tuned
+correctly and heard nothing -- which reads as a driver fault, not a missing
+call, and sent the search in the wrong direction twice.
+
+It is now src/app/rx_path.c, one documented function, callable from anywhere.
+Rung 5 and rung 7 still have their own copies and should be migrated onto it;
+until they are, this file is the definition and those are duplicates.
+
+The general lesson: if a thing is only correct in one file, it is not
+documented, it is remembered. Anything a future rung will need has to be
+callable, not findable.
+
 ## Untested Surface
 
 A large body of application code predates the ladder: menus, scanner, APRS,
-DTMF, CTCSS and DCS, GPS, the SI4732 receiver, cross band repeat, the spectrum
-analyser, zone browsing and text entry. It compiles and is roughly code
+DTMF, DCS, GPS, the SI4732 receiver, cross band repeat, the spectrum analyser,
+zone browsing and text entry. CTCSS now has rung 8 and factory calibration has
+rung 9, both because leaving them untested is what allowed a fabricated
+register value and an unread calibration byte to sit unnoticed until they took
+the receiver down. It compiles and is roughly code
 complete. None of it has been through a rung and it should be treated as
 unverified. Describing it as implemented is what made the previous README
 misleading.

@@ -25,6 +25,25 @@ Three encodings matter:
 
 This decodes all three and reports which of the given values are present.
 
+WHAT THIS CANNOT SEE, AND WHY IT MATTERS
+
+Values the firmware BUILDS rather than loads are invisible here. The BK4829
+CTCSS enable is the example that cost real time: the OEM never materialises a
+16-bit constant for it, it does
+
+    and.w r0, r1, #0x7f        ; r1 = gain byte from calibration
+    orr.w r1, r0, #0x9000      ; <- the value, assembled at runtime
+    movs  r0, #0x51
+
+so every candidate enable value came back ABSENT and was written off as
+fabricated. It was not; it was a legal value of a form this scan does not
+reach. ORR.W, ADD, LSL-and-combine and anything else that composes a constant
+from parts will all read as absent.
+
+So ABSENT means "not loaded as a literal", not "not used". When a value comes
+back absent and you still believe in it, disassemble around the register write
+before concluding anything.
+
 READING THE RESULT
 
 Present is weak evidence: the same constant can occur for unrelated reasons.
