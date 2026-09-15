@@ -121,30 +121,29 @@ static void splash_caption(void)
     const uint16_t pad_x = 14u, pad_y = 8u;
 
     /*
-     * Drawn over the band where the picture already carries a caption of its
-     * own, not in the middle of the artwork.
+     * Near the bottom, over the lower strokes of the drawing rather than across
+     * the face, on a plate just larger than the text.
      *
-     * The stored image has "LOADING" baked into it near the bottom -- see the
-     * --caption path in tools/make_splash.py -- from when the firmware drew
-     * nothing. Now that the firmware draws one, both appeared. The plate is
-     * full width and tall enough to cover the baked one completely, so what
-     * ends up on screen is a single caption on black.
+     * The stored image used to carry its own LOADING baked in at this spot, and
+     * the plate was full width to hide it. The image has been regenerated
+     * without one, from boot-image.png beside the repository with
+     * tools/make_splash.py --twotone and no --caption, so the plate now only
+     * has to separate the text from the lines behind it.
      *
-     * This covers rather than removes. Regenerating the image without its
-     * caption would be cleaner and needs the source artwork, which is not in
-     * the tree.
+     * A radio still holding the old image will show both captions until the new
+     * image is written, so write the splash before flashing this.
      */
-    const uint16_t band_h = 60u;
-    const uint16_t band_y = (uint16_t)(LCD_HEIGHT - 80u);
-
     uint16_t text_w = (uint16_t)((sizeof(caption) - 1u) * glyph_w);
     uint16_t x = (uint16_t)((LCD_WIDTH > text_w)
                             ? ((LCD_WIDTH - text_w) / 2u) : 0u);
-    uint16_t y = (uint16_t)(band_y + (band_h - glyph_h) / 2u);
+    uint16_t y = (uint16_t)(LCD_HEIGHT - 50u - glyph_h);      /* text top */
 
-    (void)pad_x; (void)pad_y;
+    uint16_t bx = (x > pad_x) ? (uint16_t)(x - pad_x) : 0u;
+    uint16_t bw = (uint16_t)(text_w + 2u * pad_x);
+    if ((uint32_t)bx + bw > LCD_WIDTH) bw = (uint16_t)(LCD_WIDTH - bx);
 
-    lcd_fill_rect(0, band_y, LCD_WIDTH, band_h, 0x0000);
+    lcd_fill_rect(bx, (uint16_t)(y - pad_y), bw,
+                  (uint16_t)(glyph_h + 2u * pad_y), 0x0000);
     font_draw_string(FONT_LARGE, x, y, caption, 0xFFFF, 0x0000);
 }
 
