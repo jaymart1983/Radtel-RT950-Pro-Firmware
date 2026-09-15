@@ -4,6 +4,20 @@ Open-source bare-metal firmware for the **Radtel RT-950 Pro** handheld radio.
 
 **Target**: Artery AT32F403A (ARM Cortex-M4F @ 120 MHz, 1 MB flash, 96 KB SRAM)
 
+## Repository Layout
+
+| path | contents |
+|---|---|
+| `src/`, `include/`, `Makefile` | the firmware, built as a sequence of test ladder rungs |
+| `tools/` | flashing over cable and Bluetooth, CPS, BTF encryption, register verification, the web config tool |
+| `docs/` | hardware findings; `docs/status.md` records what is verified on the radio |
+| `research/` | reverse engineering notes, Ghidra scripts, the function catalogue and the channel plan tools |
+
+`research/` was previously a separate repository, `jaymart1983/rt950-pro-re`, and
+was merged here with its history so findings and firmware stop drifting apart.
+Its own `STATUS.md` and `FINDINGS.md` are the place to start for the analysis
+side; see [research/README.md](research/README.md).
+
 ## Status
 
 > [!WARNING]
@@ -200,6 +214,10 @@ The bootloader only checks that `[0x08003000]` is a valid SRAM address.
 | `tools/firmware_upload.py` | Upload .BTF firmware to radio via serial |
 | `tools/encrypt_btf.py` | Encrypt/decrypt BTF firmware files |
 | `tools/cps_flash.py` | Read/write radio configuration via CPS protocol |
+| `tools/firmware_upload_ble.py` | Upload .BTF firmware over Bluetooth |
+| `tools/ble_dump.py` | Read SPI flash over the Bluetooth CPS link |
+| `tools/webcps/` | Browser configuration tool over Web Bluetooth (Chrome, Edge, Android) |
+| `research/tools/build_channels.py` | Build a channel image from a plan, with an encoder self-test |
 
 See [tools/README.md](tools/README.md) for detailed usage and protocol documentation.
 

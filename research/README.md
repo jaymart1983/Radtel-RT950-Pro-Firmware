@@ -10,6 +10,9 @@ specific to one radio, and stay off GitHub.
 
 ## Layout
 
+Paths below, and the commands in each tool's docstring, are relative to this
+`research/` directory.
+
 | path | contents |
 |---|---|
 | `ghidra_scripts/` | Java GhidraScripts: memory map, function recovery, name application, export |
@@ -21,8 +24,10 @@ specific to one radio, and stay off GitHub.
 
 ## Related
 
-* Firmware work: [jaymart1983/Radtel-RT950-Pro-Firmware](https://github.com/jaymart1983/Radtel-RT950-Pro-Firmware),
-  a fork of [Hertzz58/Radtel-RT950-Pro-Firmware](https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware) (GPLv3)
+* Firmware: the root of this repository, a fork of
+  [Hertzz58/Radtel-RT950-Pro-Firmware](https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware) (GPLv3).
+  This directory was the separate repository `jaymart1983/rt950-pro-re` until it
+  was merged here with its history.
 * Reference: [DualTachyon/radtel-rt-890-oefw](https://github.com/DualTachyon/radtel-rt-890-oefw) (Apache 2.0) —
   the RT-890 shares BK4819/BK4829 silicon and, in many cases, literal register constants
 
