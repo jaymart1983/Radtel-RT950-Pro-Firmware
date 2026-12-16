@@ -374,16 +374,23 @@
 #define MIC_ENABLE_PORT         AMP_EN_PORT /* Legacy alias (JKI757 label) */
 #define MIC_ENABLE_PIN          AMP_EN_PIN  /* Legacy alias */
 
-/* --- Power/Enable --- */
-#define GPIO_PB9_PWREN_PORT     GPIOB       /* HW_CONFIRMED + HW_PROBED "LB POWER ENABLE" */
-#define GPIO_PB9_PWREN_PIN      GPIO_PIN_9  /* mask 0x0200 - main board power latch */
+/* --- Power Hold & Bluetooth Power Enable --- */
+/* OEM V0.29 bootloader (board_init @ 0x080003F8) sets PA11 HIGH to latch main
+ * board power and leaves PB9 LOW. OEM POWER_SwitchPoll @ 0x0800C410 clears
+ * PA11 LOW to cut the main power rail. PB9 enables the Bluetooth/BLE module. */
+#define PWR_HOLD_PORT           GPIOA       /* BINARY_VERIFIED: OEM active-high main power hold latch */
+#define PWR_HOLD_PIN            GPIO_PIN_11 /* mask 0x0800 - HIGH = powered, LOW = cut main rail */
+#define POWER_OFF_PORT          PWR_HOLD_PORT /* Legacy alias */
+#define POWER_OFF_PIN           PWR_HOLD_PIN  /* Legacy alias */
+
+#define BT_PWR_EN_PORT          GPIOB       /* BINARY_VERIFIED: Bluetooth module power enable */
+#define BT_PWR_EN_PIN           GPIO_PIN_9  /* mask 0x0200 - HIGH = BT powered, LOW = BT off */
+#define GPIO_PB9_PWREN_PORT     BT_PWR_EN_PORT /* Legacy alias */
+#define GPIO_PB9_PWREN_PIN      BT_PWR_EN_PIN  /* Legacy alias */
 
 /* --- Probed Pin Identifications --- */
 #define GPS_ENABLE_PORT         GPIOA       /* HW_PROBED "GPS ENABLE" */
 #define GPS_ENABLE_PIN          GPIO_PIN_8  /* mask 0x0100 - GPS module power control */
-
-#define POWER_OFF_PORT          GPIOA       /* HW_PROBED "DEVICE POWER OFF" */
-#define POWER_OFF_PIN           GPIO_PIN_11 /* mask 0x0800 - software power-off trigger */
 
 #define BOT_PROG_PORT           GPIOA       /* BINARY_VERIFIED: OEM keypad scan @ 0x08012FF8 reads PA12 */
 #define BOT_PROG_PIN            GPIO_PIN_12 /* mask 0x1000 - bottom programmable side button, active LOW */

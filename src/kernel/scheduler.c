@@ -2,7 +2,7 @@
  * scheduler.c - Cooperative task scheduler for the RT-950 Pro
  *
  * Dispatches registered poll functions at their configured intervals.
- * Feeds IWDG and asserts power latch (PB9) every iteration to prevent
+ * Feeds IWDG and asserts power hold latch (PA11) every iteration to prevent
  * watchdog reset and power loss.
  */
 
@@ -85,8 +85,8 @@ void sched_run(void)
     while (1) {
         IWDG_FEED();
 
-        /* Power latch - must stay HIGH or radio powers off */
-        gpio_set_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN);
+        /* Power hold latch (PA11) - must stay HIGH or radio powers off */
+        gpio_set_pin(PWR_HOLD_PORT, PWR_HOLD_PIN);
 
         now = get_tick();
 

@@ -11,8 +11,8 @@
  *
  * Hardware power-off: PE0 is the power switch input. A sustained HIGH
  * (100ms) triggers a shutdown sequence that saves state, disables
- * peripherals, and releases the PB9 power latch (falling back to STOP
- * mode if the hardware regulator does not drop the rail).
+ * peripherals, powers down BT (PB9), and releases the PA11 main power hold
+ * latch (falling back to STOP mode if the rail stays up, e.g. USB power).
  *
  * Backlight: direct GPIO on LCD_BL_PORT / LCD_BL_PIN (PC6).
  */
@@ -95,8 +95,8 @@ extern void delay_ms(uint32_t ms);
 /* ========================================================================
  *  power_init - Set up ADC and reset auto-off state.
  *
- *  OEM power-on path @ 0x0801E268 configures PE0 as input (power switch)
- *  and sets PB9 HIGH (power latch hold).
+ *  OEM boot sets PA11 HIGH (main power hold latch) and configures PE0 as
+ *  input (power switch).
  * ======================================================================== */
 
 void power_init(void)
@@ -355,19 +355,19 @@ void power_button_poll(void)
 }
 
 /* ========================================================================
- *  power_off - Hardware power-off via PB9 latch release.
+ *  power_off - Hardware power-off via PA11 main power hold release.
  *
- *  OEM shutdown @ 0x0801E2A4: disables RF paths, mutes speaker, clears
- *  backlight, then releases PB9 latch → hardware cuts Vcc.
+ *  OEM POWER_SwitchPoll @ 0x0800C410: clears backlight, waits 100 ms,
+ *  then clears PA11 LOW -> hardware cuts Vcc.
  *
  *  Sequence:
- *    1. Disable interrupts (prevent further processing)
- *    2. Turn off RF (clear PA enable, TX relays)
- *    3. Turn off LCD backlight and display
- *    4. Turn off LEDs
- *    5. Brief shutdown tone (if audio was working)
- *    6. Release PB9 power latch - hardware cuts power
- *    7. WFI safety loop (in case hardware doesn't cut immediately)
+ *    1. Clear LCD and enter panel sleep (prevent bootloader ghosting)
+ *    2. Disable interrupts (prevent further processing)
+ *    3. Put both BK4829 chips in standby and mute AF outputs
+ *    4. Turn off RF relays, audio amp, LEDs, and backlight
+ *    5. Power down Bluetooth module (PB9 LOW)
+ *    6. Release PA11 main power hold latch - hardware cuts power
+ *    7. Wait for rail collapse; fall back to STOP sleep if rail stays up
  * ======================================================================== */
 
 void power_off(void)
@@ -404,8 +404,8 @@ void power_off(void)
     __disable_irq();
 
     /* Put both BK4829 transceivers into standby and mute their AF outputs.
-     * Releasing PB9 does not drop the main rail on this board, so leaving
-     * BK4829 in RX mode (REG_30=0xBFF1) draws tens of mA during STOP sleep. */
+     * Ensures minimum current draw if the board stays powered (e.g. USB)
+     * and falls back to STOP sleep below. */
     bk4829_write_reg(BK4829_CHIP0, 0x47, 0x0000);
     bk4829_write_reg(BK4829_CHIP0, 0x48, 0x0000);
     bk4829_write_reg(BK4829_CHIP1, 0x47, 0x0000);
@@ -432,8 +432,10 @@ void power_off(void)
     gpio_clear_pin(GPIOC, GPIO_PIN_13);  /* red LED off */
     gpio_clear_pin(GPIOC, GPIO_PIN_14);  /* green LED off */
 
-    /* Release PB9 power latch - hardware regulator cuts power */
-    gpio_clear_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN);
+    /* Power down Bluetooth module (PB9) and release PA11 main power hold latch
+     * so the hardware regulator cuts the main rail. */
+    gpio_clear_pin(BT_PWR_EN_PORT, BT_PWR_EN_PIN);
+    gpio_clear_pin(PWR_HOLD_PORT, PWR_HOLD_PIN);
 
     /* Give the regulator time to actually drop the rail. */
     for (volatile uint32_t i = 0; i < 3000000UL; i++)
@@ -575,9 +577,15 @@ void power_sleep_until_on(void)
 {
     __disable_irq();
 
-    gpio_config_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN,
+    /* Ensure GPIO clocks A/B/C are enabled before driving outputs low */
+    CRM->APB2EN |= CRM_APB2EN_IOPAEN | CRM_APB2EN_IOPBEN | CRM_APB2EN_IOPCEN;
+
+    gpio_config_pin(PWR_HOLD_PORT, PWR_HOLD_PIN,
                     GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_clear_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN);
+    gpio_clear_pin(PWR_HOLD_PORT, PWR_HOLD_PIN);
+    gpio_config_pin(BT_PWR_EN_PORT, BT_PWR_EN_PIN,
+                    GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_clear_pin(BT_PWR_EN_PORT, BT_PWR_EN_PIN);
     gpio_config_pin(LCD_BL_PORT, LCD_BL_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_clear_pin(LCD_BL_PORT, LCD_BL_PIN);
     gpio_config_pin(LCD_BL_SEC_PORT, LCD_BL_SEC_PIN,
@@ -622,9 +630,9 @@ void power_sleep_until_on(void)
         = (1UL << (EXTI0_IRQn % 32));                     /* ISER: enable */
 
     /* Now drop everything else. GPIOE keeps its clock so PE0 still drives the
-     * EXTI input; IOMUX keeps its routing. */
+     * EXTI input; IOMUX keeps its routing; GPIOA/B hold PA11/PB9 low. */
     CRM->APB1EN = 0;
-    CRM->APB2EN = (1UL << 0) | (1UL << 3) | (1UL << 6);   /* IOMUX | IOPB | IOPE */
+    CRM->APB2EN = (1UL << 0) | (1UL << 2) | (1UL << 3) | (1UL << 6);   /* IOMUX | IOPA | IOPB | IOPE */
     CRM->AHBEN  = 0;
 
     /* SysTick off -- a periodic tick would defeat the whole point. */

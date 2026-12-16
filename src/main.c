@@ -124,12 +124,19 @@ extern void delay_ms(uint32_t ms);
 
 void hw_init(void)
 {
-    /* POWER LATCH: PB9 must be held HIGH to keep the radio powered.
+    /* POWER HOLD LATCH: PA11 must be held HIGH to keep the radio powered.
      * The bootloader asserts this briefly; our firmware must take over
      * immediately or the radio will power off. */
-    gpio_config_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN,
+    gpio_config_pin(PWR_HOLD_PORT, PWR_HOLD_PIN,
                     GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_set_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN);
+    gpio_set_pin(PWR_HOLD_PORT, PWR_HOLD_PIN);
+
+    /* BLUETOOTH POWER ENABLE: PB9 powers the BT/BLE module (active HIGH).
+     * Brought up early so the module settles before bt_init() and remains
+     * available for BLE firmware updates and BLE CPS. */
+    gpio_config_pin(BT_PWR_EN_PORT, BT_PWR_EN_PIN,
+                    GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+    gpio_set_pin(BT_PWR_EN_PORT, BT_PWR_EN_PIN);
 
     /*
      * Silence the speaker FIRST, before the display, the DMA or anything else.
@@ -414,8 +421,7 @@ void hw_init(void)
     gpio_clear_pin(GPIOA, GPIO_PIN_3);  /* PA3: BT UART OUT, idle LOW */
     gpio_config_pin(GPIOA, GPIO_PIN_7,  GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_clear_pin(GPIOA, GPIO_PIN_7);  /* PA7: RF scan latch, idle LOW */
-    gpio_config_pin(GPIOA, GPIO_PIN_11, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_set_pin(GPIOA, GPIO_PIN_11);   /* PA11: power-off control, idle HIGH */
+    /* PA11 (PWR_HOLD) already configured HIGH at top of hw_init */
     gpio_config_pin(GPIOA, GPIO_PIN_15, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_set_pin(GPIOA, GPIO_PIN_15);   /* PA15: replay control, idle HIGH */
     gpio_config_pin(GPIOB, GPIO_PIN_2,  GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
@@ -472,27 +478,25 @@ void hw_init(void)
 
 int main(void)
 {
-    /* PB9 POWER LATCH FIRST -- before anything else whatsoever.
+    /* PA11 POWER HOLD LATCH FIRST -- before anything else whatsoever.
      *
      * The power/volume knob only applies power momentarily; the firmware has to
      * grab this latch within milliseconds or the radio dies before it finishes
      * booting. The normal main() does this as its first action for exactly that
-     * reason, but the HW_TEST main() did not, so a test build could power off
-     * cleanly and then refuse to power back on -- the knob would apply power,
-     * the firmware would still be initialising, and it would drop dead again.
-     * Recovering needed a battery pull.
+     * reason, and HW_TEST main() matches it.
      *
      * Bare register writes, not gpio_config_pin(), so this happens before any
-     * driver is touched: GPIOB clock on, PB9 as 2 MHz push-pull output, set. */
+     * driver is touched: GPIOA clock on, PA11 as 2 MHz push-pull output, set. */
     {
         volatile uint32_t *apb2en = (volatile uint32_t *)0x40021018UL;
-        *apb2en |= (1UL << 3);                       /* IOPBEN */
-        volatile uint32_t *crh = (volatile uint32_t *)(0x40010C00UL + 0x04UL);
+        *apb2en |= (1UL << 2);                       /* IOPAEN */
+        (void)*apb2en;                               /* read-back fence */
+        volatile uint32_t *crh = (volatile uint32_t *)(0x40010800UL + 0x04UL);
         uint32_t v = *crh;
-        v &= ~(0xFUL << 4);                          /* PB9 = CRH bits [7:4] */
-        v |=  (0x2UL << 4);                          /* mode 10 (2 MHz), cnf 00 */
+        v &= ~(0xFUL << 12);                         /* PA11 = CRH bits [15:12] */
+        v |=  (0x2UL << 12);                         /* mode 10 (2 MHz), cnf 00 */
         *crh = v;
-        *(volatile uint32_t *)(0x40010C00UL + 0x10UL) = (1UL << 9);  /* SCR: PB9 high */
+        *(volatile uint32_t *)(0x40010800UL + 0x10UL) = (1UL << 11); /* SCR: PA11 high */
     }
 
     /* Arm the soft update listener in the hardware tests too. Without it, every
@@ -920,7 +924,7 @@ int main(void)
      * Switched off and only woken by the watchdog? Straight back to sleep.
      *
      * Runs before any peripheral init, display, splash or radio bring-up
-     * (Reset_Handler briefly latches PB9 for cold turn-on, and
+     * (Reset_Handler briefly latches PA11 for cold turn-on, and
      * power_sleep_until_on() immediately releases it and halts clocks).
      * See power_boot_check() in power.c for the battery drain this prevents.
      */
@@ -971,11 +975,11 @@ int main(void)
         dbg_hex8((unsigned char)i);
     dbg_puts(" (expect 000102...0F)\n");
 
-    /* ABSOLUTE MINIMUM: PB9 power latch must be asserted immediately
-     * or the radio will power off. */
-    gpio_config_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN,
+    /* ABSOLUTE MINIMUM: PA11 main power hold latch must be asserted
+     * immediately or the radio will power off. */
+    gpio_config_pin(PWR_HOLD_PORT, PWR_HOLD_PIN,
                     GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_set_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN);
+    gpio_set_pin(PWR_HOLD_PORT, PWR_HOLD_PIN);
 
     /*
      * Count boots, in memory that startup does not clear.

@@ -6,8 +6,8 @@
  * Voltage formula: mV = ADC_8bit x 482 / 10  (verified: 0xBB -> 9.01V).
  * Thresholds loaded from flash calibration at 0xF200.
  *
- * Power button: PE0 monitored for long-press (1.5s) to trigger
- * hardware power-off via PB9 latch release.
+ * Power switch: PE0 monitored (100 ms debounce) to trigger hardware
+ * power-off via PA11 power hold release (plus PB9 Bluetooth power-down).
  *
  * Auto power-off: countdown timer triggers same hardware power-off.
  * Backlight: GPIO toggle on PC6 + PB3 (no PWM).
@@ -54,12 +54,13 @@ void power_set_auto_off(uint16_t minutes);  /* 0 = disabled */
 void power_reset_idle_timer(void);          /* Call on any user activity */
 void power_poll(void);                      /* Call from main loop ~1Hz */
 
-/* Power button (PE0) long-press monitor. Call at ~50Hz.
- * After 1.5 seconds of continuous press, triggers power_off(). */
+/* Power switch (PE0) monitor. Call at ~50Hz.
+ * After 100 ms sustained OFF (HIGH), triggers power_off(). */
 void power_button_poll(void);
 
-/* Hardware power-off: saves state, disables peripherals, releases
- * PB9 latch. Hardware regulator cuts power. Does not return. */
+/* Hardware power-off: saves state, disables peripherals, powers down BT (PB9),
+ * and releases PA11 power hold latch so hardware cuts main rail. Falls back to
+ * STOP sleep if rail remains up. Does not return. */
 void power_off(void);
 
 /*
