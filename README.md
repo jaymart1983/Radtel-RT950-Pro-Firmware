@@ -238,6 +238,20 @@ The bootloader only checks that `[0x08003000]` is a valid SRAM address.
 
 See [tools/README.md](tools/README.md) for detailed usage and protocol documentation.
 
+### Dumping SPI Flash (4 MB / Resource Slice)
+
+Stock OEM firmware only supports 16-bit CPS reads (`0x0000–0xFFFF`). With **this custom firmware** running on the radio (`rung7` or newer), both `tools/cps_flash.py` (cable, ~3–4 min for 2.2 MB) and `tools/ble_dump.py` (Bluetooth) support full 24-bit addressing (`0x000000–0x3FFFFF`):
+
+```bash
+# Resource slice only (0x090000–0x2CAFFF: splash, fonts, archive — no channels/calibration)
+python3 tools/cps_flash.py read /dev/ttyUSB0 rt950_resources_0x090000_0x2CAFFF.bin --addr 0x090000 --len 0x23B000
+
+# Full 4 MB SPI flash backup (private only — contains channels and factory calibration)
+python3 tools/cps_flash.py read /dev/ttyUSB0 rt950_spi_4mb_full.bin --addr 0x000000 --len 0x400000
+```
+
+See [tools/README.md](tools/README.md#pulling-spi-flash-dumps-full-4-mb--resource-slice) for macOS BLE (`BLEPython.app`) commands and post-dump verification checks.
+
 ### Known BTF Encryption Keys
 
 | Version | Key (hex) |
