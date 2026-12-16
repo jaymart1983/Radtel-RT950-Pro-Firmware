@@ -217,12 +217,16 @@ RAMFUNC static int ram_flash_write(uint32_t addr, const uint8_t *data, uint32_t 
         uint32_t a = addr + i;
 
         if ((a & (SECTOR_SIZE - 1UL)) == 0UL) {   /* first touch: erase */
+            UP_IWDG_FEED();
             if (ram_flash_wait() < 0) return -1;
             FLASH_CR |= (1UL << 1);               /* PER */
             FLASH_AR  = a;
             FLASH_CR |= (1UL << 6);               /* STRT */
             if (ram_flash_wait() < 0) { FLASH_CR &= ~(1UL << 1); return -1; }
             FLASH_CR &= ~(1UL << 1);
+            UP_IWDG_FEED();
+        } else if ((i & 0xFFUL) == 0UL) {
+            UP_IWDG_FEED();
         }
 
         uint16_t hw = (uint16_t)data[i] | ((uint16_t)data[i + 1] << 8);
@@ -359,16 +363,19 @@ RAMFUNC void updater_run(void)
             break;
         }
 
-        case CMD_END:
-            /* Everything is in RAM now; write it in one pass. ACK first, so
-             * the host is not left waiting through the erase, and it has
-             * nothing further to send. */
-            ram_reply(cmd, RESULT_ACK);
+        case CMD_END: {
+            /* Everything is in RAM now; write and verify it in one pass, then
+             * report the actual outcome before resetting. */
+            int rc = 0;
+            if (img_blocks)
+                rc = ram_flash_write(APP_BASE, img, (img_blocks + 1u) & ~1u);
+            ram_reply(cmd, (rc == 0) ? RESULT_ACK : RESULT_FLASH_ERR);
+            while (!(up_uart->SR & (1UL << 6)))   /* wait TC so reply drains */
+                ;
             for (volatile uint32_t i = 0; i < 200000UL; i++)
                 ;
-            if (img_blocks)
-                (void)ram_flash_write(APP_BASE, img, (img_blocks + 1u) & ~1u);
             goto done;
+        }
 
         default:
             ram_reply(cmd, RESULT_UNK_CMD);

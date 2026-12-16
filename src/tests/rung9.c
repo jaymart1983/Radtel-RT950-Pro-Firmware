@@ -120,6 +120,21 @@ void rung9_init(void)
     cal_ok = calibration_load(&cal);
     load_page();
     dbg_puts("[RUNG9] calibration\n");
+    dbg_reg("[RUNG9] load_ok=", (uint32_t)(cal_ok == 0 ? 1u : 0u));
+    dbg_reg("[RUNG9] flag=0x", cal.validity_flag);
+    dbg_reg("[RUNG9] batt_from_flash=", cal.batt_cal_from_flash);
+    dbg_puts("[RUNG9] batt[0..6]: ");
+    for (uint8_t b = 0; b < 7u; b++) {
+        dbg_hex8(cal.batt_thresholds[b]);
+        dbg_puts(" ");
+    }
+    dbg_newline();
+    for (uint8_t b = 0; b < CAL_NUM_SUBBANDS; b++) {
+        dbg_reg("[RUNG9] sb", b);
+        dbg_reg("  en=", cal.subbands[b].enabled);
+        dbg_reg("  lo_01m=", cal.subbands[b].low_01mhz);
+        dbg_reg("  hi_01m=", cal.subbands[b].high_01mhz);
+    }
 }
 
 void rung9_display(void)
@@ -183,12 +198,24 @@ void rung9_display(void)
     {
         uint8_t g = 0xFF;
         spi_flash_read(0x00F211u, &g, 1);
-        i = put(buf, 0, "CTCSS gain  ");
+        i = put(buf, 0, "CTCSS gain ");
         i = hex2(buf, i, g);
-        i = put(buf, i, (g == 0xFFu) ? "  unprogrammed" : "  from flash");
+        i = put(buf, i, (g == 0xFFu) ? " unprog" : " flash ");
         buf[i] = 0;
-        th_draw(SZ_B, 4, (uint16_t)(y + 6), buf,
+        th_draw(SZ_S, 4, (uint16_t)(y + 2), buf,
                 (g == 0xFFu) ? DIM : OKC, BG);
+    }
+
+    /* Battery gauge thresholds at 0x00F200 (7 bytes). */
+    {
+        i = put(buf, 0, cal.batt_cal_from_flash ? "BAT " : "BAT* ");
+        for (uint8_t b = 0; b < 7u; b++) {
+            i = hex2(buf, i, cal.batt_thresholds[b]);
+            if (b < 6u) buf[i++] = ' ';
+        }
+        buf[i] = 0;
+        th_draw(SZ_S, 4, (uint16_t)(y + 20), buf,
+                cal.batt_cal_from_flash ? OKC : DIM, BG);
     }
 
     /* The undecoded remainder, raw, to be diffed against a second radio. */
@@ -196,9 +223,9 @@ void rung9_display(void)
     i = hex2(buf, i, (uint8_t)((page * PAGE_LEN) >> 4));
     buf[i++] = '0';
     buf[i] = 0;
-    th_draw(SZ_S, 4, (uint16_t)(y + 34), buf, DIM, BG);
+    th_draw(SZ_S, 4, (uint16_t)(y + 38), buf, DIM, BG);
 
-    uint16_t ry = (uint16_t)(y + 52);
+    uint16_t ry = (uint16_t)(y + 56);
     for (uint8_t r = 0; r < 8u; r++) {
         i = 0;
         for (uint8_t c = 0; c < 8u; c++) {

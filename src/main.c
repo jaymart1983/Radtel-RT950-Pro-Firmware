@@ -151,22 +151,13 @@ void hw_init(void)
      */
     gpio_config_pin(SPK_MUTE_PORT, SPK_MUTE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_set_pin(SPK_MUTE_PORT, SPK_MUTE_PIN);        /* PE1 HIGH = muted */
-    /* The amplifier is deliberately NOT powered here, as a one variable test.
-     *
-     * There are now two bursts at power on, one before the boot indicator and
-     * one after, where there used to be a single one. The amplifier is the
-     * obvious suspect for the second: it is switched on during this function on
-     * every boot, and it was established earlier that this amp is quiet on
-     * power-up until something starts cycling it.
-     *
-     * Leaving it alone here says which burst it owns. If the second disappears,
-     * the amplifier is producing it and the fix is to bring it up once at a
-     * quiet moment rather than during boot. If both remain, the amplifier is
-     * innocent and the noise is upstream of it. */
+    /* Bring up the audio amplifier rail behind the mute so turn-on happens
+     * once and silently. PB8 (AMP_EN) is left off further down until the
+     * audio path is configured. */
     gpio_config_pin(PA_ENABLE_PORT, PA_ENABLE_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
     gpio_set_pin(PA_ENABLE_PORT, PA_ENABLE_PIN);
     gpio_config_pin(AMP_EN_PORT, AMP_EN_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
-    gpio_set_pin(AMP_EN_PORT, AMP_EN_PIN);
+    gpio_clear_pin(AMP_EN_PORT, AMP_EN_PIN);
 
     IWDG_FEED();
 
@@ -928,9 +919,10 @@ int main(void)
     /*
      * Switched off and only woken by the watchdog? Straight back to sleep.
      *
-     * Ahead of everything, the power latch included, so a watchdog reset while
-     * the radio is off costs milliseconds instead of a full boot. See
-     * power_boot_check() in power.c for the battery drain this prevents.
+     * Runs before any peripheral init, display, splash or radio bring-up
+     * (Reset_Handler briefly latches PB9 for cold turn-on, and
+     * power_sleep_until_on() immediately releases it and halts clocks).
+     * See power_boot_check() in power.c for the battery drain this prevents.
      */
     power_boot_check();
 
@@ -1057,97 +1049,37 @@ int main(void)
     app_init();
 
     /* ================================================================
-     * POST-INIT AUDIO TESTS
+     * POST-INIT AUDIO PATH SETUP
      * ================================================================ */
-    dbg_puts("[AUD] === AUDIO TESTS ===\n");
+    dbg_puts("[AUD] === AUDIO PATH SETUP ===\n");
     {
         /* Configure BK4829 audio filter/AF path (OEM audio_route_setup) */
         bk4829_audio_filter_config(BK4829_CHIP0);
         bk4829_audio_filter_config(BK4829_CHIP1);
         dbg_puts("[AUD] BK4829 audio filters configured\n");
 
-        /* Set BK4829 AF path to BEEP mode (OEM @ 0x0801BC2C mode=3)
-         * REG_47=0xEB4F routes MCU DAC analog input to speaker driver
-         * REG_48=0xB0A3 sets fixed gain for beep output
-         * Without this, the BK4829 speaker path ignores the DAC signal! */
-        bk4829_set_af_beep(BK4829_CHIP0);
-        bk4829_set_af_beep(BK4829_CHIP1);
-        dbg_puts("[AUD] BK4829 AF path set to BEEP mode\n");
-
-        /* Verify REG 0x47 readback */
-        dbg_reg("[AUD]   C0 REG47=0x", bk4829_read_reg(BK4829_CHIP0, 0x47));
-        dbg_reg("[AUD]   C0 REG48=0x", bk4829_read_reg(BK4829_CHIP0, 0x48));
-
-        /*
-         * Put the AF path back into receive mode.
-         *
-         * The beep configuration above is a diagnostic: it proves the DAC
-         * reaches the speaker driver. It was never undone, and it runs AFTER
-         * app_init(), so it overwrote the receive configuration that rung 5 had
-         * just set and the chip stayed in beep mode for the entire session.
-         *
-         * That is why received audio was so quiet. The beep values are
-         * REG_48 = 0xB0A3, which is an AF gain of 10 out of 63 and a DAC gain
-         * of 3 out of 15. Receive wants 63 and 15. Reading the register back
-         * over the Bluetooth console is what found this: the firmware believed
-         * it had written 0x83FF and the chip was holding 0xB0A3.
-         *
-         * It also explains why turning the test knob appeared to raise the
-         * volume even though it starts at maximum. Any knob event rewrote
-         * REG_48 with the receive gain, temporarily undoing this.
-         */
-        /* NOT enabling the chip's audio output here, as a one variable test.
-         *
-         * Both bursts at power on survive with the external amplifier left
-         * unpowered, so the audible path is not the amplifier. The BK4829 has
-         * its own speaker driver, and register 0x47 is exactly what enables it,
-         * so this is the remaining thing in our boot sequence that can make a
-         * noise.
-         *
-         * If the bursts stop, the chip's own output is the source and it must
-         * stay disabled until the gate wants audio. If they continue, nothing
-         * our firmware does is responsible and the bootloader is next. */
+        /* Put chip 0's AF path into receive mode (REG_47=0x6142, REG_48=0xB3FF).
+         * Chip 1 is silenced (0x47=0, 0x48=0) because both BK4829s share one
+         * audio bus and an untuned chip 1 mixes noise into the speaker. */
         bk4829_set_af_rx(BK4829_CHIP0);
-
-        /*
-         * Chip 1's audio output is silenced, not configured for receive.
-         *
-         * This radio has two BK4829s sharing one audio bus, and only chip 0 is
-         * tuned. Chip 1 sits in standby on no frequency, but its AF output has
-         * been enabled this whole time -- first by the beep configuration above,
-         * and then by the receive configuration that replaced it. An untuned
-         * demodulator driving the same bus as the tuned one is a second, unrelated
-         * signal mixed into the audio.
-         *
-         * rx_audio_path() in rung 5 already zeroes these two registers on chip 1,
-         * so this was suspected before. It did not stick because this code runs
-         * afterwards and undoes it. That is the same clobber that left the AF
-         * path in beep mode: configuration applied in app_init, overwritten here.
-         *
-         * Zeroing 0x47 and 0x48 takes chip 1 off the audio bus entirely. If a
-         * second receiver is ever wanted, for dual watch, it needs tuning first
-         * and then its own decision about which chip owns the speaker.
-         */
         bk4829_write_reg(BK4829_CHIP1, 0x47, 0x0000);
         bk4829_write_reg(BK4829_CHIP1, 0x48, 0x0000);
-        dbg_reg("[AUD]   C0 REG48 restored=0x",
-                bk4829_read_reg(BK4829_CHIP0, 0x48));
 
-        /* Audio path GPIOs: PE1 LOW=unmute, PB8 HIGH=amp,
+        /* Audio path GPIOs: PE1 left muted (rxgate owns unmute), PB8 HIGH=amp,
          * PC12 HIGH=radio/BK4829 path (LOW=DAC beep path, V12 verified),
          * PE7 HIGH=RX/speaker mode (ACTIVE LOW relay), PE9 LOW=speaker (not BT).
          * CRITICAL: PB8 must be configured as push-pull output BEFORE
-         * setting it HIGH.  Without this, PB8 stays in floating-input
-         * mode after reset and gpio_set_pin only enables a weak ~40kΩ
-         * internal pull-up - not enough to drive the amplifier. */
+         * setting it HIGH. */
         gpio_set_pin(GPIOE, GPIO_PIN_7);             /* U3T_EN HIGH = RX/spk */
         gpio_clear_pin(GPIOE, GPIO_PIN_9);           /* SW_TO_BT LOW */
-        /* PE1 left muted: rxgate is the only owner of the speaker. This was the
-         * third place in boot that unmuted it. */
         gpio_config_pin(GPIOB, GPIO_PIN_8,           /* AMP_EN */
                         GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
         gpio_set_pin(GPIOB, GPIO_PIN_8);             /* enable amplifier */
         gpio_set_pin(GPIOC, GPIO_PIN_12);            /* PC12 HIGH = radio path */
+
+#ifdef DEBUG_UART
+        dbg_reg("[AUD]   C0 REG47=0x", bk4829_read_reg(BK4829_CHIP0, 0x47));
+        dbg_reg("[AUD]   C0 REG48=0x", bk4829_read_reg(BK4829_CHIP0, 0x48));
 
         /* Verify audio routing GPIO state */
         dbg_reg("[AUD] PE7=0x", (GPIOE->IDR >> 7) & 1);
@@ -1234,6 +1166,7 @@ int main(void)
                 if (r % 8 == 7) dbg_puts("\n");
             }
         }
+#endif /* DEBUG_UART */
         IWDG_FEED();
 
         /* The audio bring-up diagnostic. It found the faults it was written
@@ -1484,11 +1417,12 @@ static void app_init(void)
     power_init();
     IWDG_FEED();
 
-    /* Apply factory calibration to power thresholds (if cal data valid) */
-    /* NOTE: OEM V0.27 does NOT read battery thresholds from flash 0xF200.
-     * Battery thresholds may be hardcoded or in a different calibration block
-     * (possibly 0xF0C0 or 0xF0D0). Using hardcoded defaults for now. */
-    (void)cal_data.validity_flag; /* suppress unused warning */
+    /* Load factory calibration and apply validated 0x00F200 battery gauge
+     * thresholds (falling back to stock defaults when unprogrammed). */
+    if (calibration_load(&cal_data) == 0 && cal_data.batt_cal_from_flash) {
+        power_set_thresholds(cal_data.batt_thresholds);
+        dbg_puts("[DBG] Applied flash battery calibration (0x00F200)\n");
+    }
 
     dbg_puts("[DBG] menu+aprs+am...\n");
     menu_init();

@@ -291,10 +291,10 @@ static uint16_t list_top(void);
 
 #define MENU_IDLE_MS  10000u
 
-/* Battery range, from the OEM's own thresholds in power.c: a resting 2S pack
- * sits between these, and 0xBB is the on-charge level rather than "full". */
-#define BATT_RAW_EMPTY  0x86u
-#define BATT_RAW_FULL   0xA4u
+/* Battery range from stock V0.27's 0x00F200 gauge: a resting 2S pack sits
+ * between 0x81 and 0xA0, while 0xBB is the on-charge ceiling (~9.0V). */
+#define BATT_RAW_EMPTY  0x81u
+#define BATT_RAW_FULL   0xA0u
 
 /* ---- operating mode ---- */
 

@@ -167,6 +167,12 @@ void lcd_backlight_off(void)
     gpio_clear_pin(LCD_BL_SEC_PORT, LCD_BL_SEC_PIN);
 }
 
+void lcd_sleep(void)
+{
+    lcd_write_command(0x28);    /* Display OFF */
+    lcd_write_command(0x10);    /* Sleep IN */
+}
+
 /* ========================================================================
  *  lcd_fill_rect - Fill a rectangle with a solid 16-bit RGB565 color.
  * ======================================================================== */

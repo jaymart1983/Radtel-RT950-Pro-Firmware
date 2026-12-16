@@ -691,31 +691,6 @@ const uint16_t dcs_code_table[DCS_CODE_COUNT] = {
     0703, 0712, 0723, 0731, 0732, 0734, 0743, 0754,
 };
 
-/* ========================================================================
- *  CTCSS TX/RX programming
- *
- *  Verified from V0.27 binary at 0x0800785A:
- *    REG_51 = 0x904A (enable CTCSS, mode=CTCSS, TX gain=74)
- *    REG_07 = frequency control word: (tone_freq_x10 * 206489) / 100000
- *    REG_37 bit 15 enables sub-audio processing
- * ======================================================================== */
-
-void bk4829_set_ctcss_tx(uint8_t chip, uint8_t tone_index)
-{
-    if (tone_index >= CTCSS_TONE_COUNT)
-        return;
-    uint16_t tone_freq = ctcss_tone_table[tone_index];
-    uint16_t freq_word = (uint16_t)((uint32_t)tone_freq * 206489UL / 100000UL);
-
-    /* 0x904A is ABSENT from V0.27 and V0.29 -- it is fabricated, and this is
-     * the only write here that enables the decoder. Tone squelch has never
-     * been shown to work, and that is why. Left in place because it is the
-     * only candidate there is, but it is not evidence of anything. */
-    bk4829_write_reg(chip, 0x51, 0x904A);  /* CTCSS mode, gain=74 */
-    bk4829_write_reg(chip, 0x07, freq_word & 0x1FFF);  /* CTC1 freq word */
-    bk4829_write_reg(chip, 0x37, 0x9F1F);
-}
-
 /*
  * The CTCSS transmit/detect gain, from factory calibration.
  *
@@ -738,6 +713,26 @@ static uint8_t ctcss_gain(void)
     if (g == 0xFFu)
         g = CTCSS_GAIN_DEFAULT;
     return (uint8_t)(g & 0x7Fu);
+}
+
+/* ========================================================================
+ *  CTCSS TX/RX programming
+ *
+ *  REG_51 = 0x9000 | ctcss_gain() (or 0x9400 | gain for 1050 Hz / 262.5 Hz)
+ *  REG_07 = frequency control word: (tone_freq_x10 * 206489) / 100000
+ * ======================================================================== */
+
+void bk4829_set_ctcss_tx(uint8_t chip, uint8_t tone_index)
+{
+    if (tone_index >= CTCSS_TONE_COUNT)
+        return;
+    uint16_t tone_freq = ctcss_tone_table[tone_index];
+    uint16_t freq_word = (uint16_t)((uint32_t)tone_freq * 206489UL / 100000UL);
+    uint16_t base = (tone_freq == 2625u) ? 0x9400u : 0x9000u;
+
+    bk4829_write_reg(chip, 0x51, (uint16_t)(base | ctcss_gain()));
+    bk4829_write_reg(chip, 0x07, freq_word & 0x1FFF);  /* CTC1 freq word */
+    bk4829_write_reg(chip, 0x37, 0x9F1F);
 }
 
 /*
@@ -823,7 +818,7 @@ void bk4829_send_tail_tone(uint8_t chip)
 {
     /* 134.4 Hz = 1344 tenths-of-Hz -> freq_word */
     uint16_t freq_word = (uint16_t)((uint32_t)1344U * 206489UL / 100000UL);
-    bk4829_write_reg(chip, 0x51, 0x904A);           /* CTCSS mode, enable */
+    bk4829_write_reg(chip, 0x51, (uint16_t)(0x9000u | ctcss_gain()));
     bk4829_write_reg(chip, 0x07, freq_word & 0x1FFF); /* 134.4 Hz tail */
 }
 
@@ -885,9 +880,9 @@ void bk4829_set_dcs_rx(uint8_t chip, uint8_t code_index, uint8_t polarity)
 
 void bk4829_disable_dcs(uint8_t chip)
 {
+    /* Match bk4829_disable_ctcss(): only clear REG_51. Do not clear REG_37
+     * bit 15, which is part of the power/DSP control register. */
     bk4829_write_reg(chip, 0x51, 0x0000);
-    uint16_t r37 = bk4829_read_reg(chip, 0x37);
-    bk4829_write_reg(chip, 0x37, r37 & ~0x8000U);
 }
 
 uint8_t bk4829_dcs_detected(uint8_t chip)
