@@ -295,10 +295,10 @@ void Reset_Handler(void)
     /* Ultra-early debug: init UART4 with raw register writes.
      * No .data/.bss dependency - pure hardware register setup.
      * Sends a marker byte so we know the CPU reached Reset_Handler. */
-    *(volatile uint32_t *)0x40021018 |= (1UL << 19); /* CRM APB1EN: UART4EN */
+    *(volatile uint32_t *)0x4002101C |= (1UL << 19); /* CRM APB1EN: UART4EN */
+    *(volatile uint32_t *)0x4002101C;                 /* read-back fence */
+    *(volatile uint32_t *)0x40021018 |= (1UL << 4);  /* CRM APB2EN: IOPCEN */
     *(volatile uint32_t *)0x40021018;                 /* read-back fence */
-    *(volatile uint32_t *)0x40021014 |= (1UL << 4);  /* CRM APB2EN: IOPCEN */
-    *(volatile uint32_t *)0x40021014;                 /* read-back fence */
     /* PC10 = AF push-pull 2MHz: GPIOC CRH bits[11:8] = 0xA */
     {
         volatile uint32_t *crh = (volatile uint32_t *)0x40011004;
@@ -457,8 +457,9 @@ void HardFault_Handler_C(const uint32_t *frame)
         dbg_reg("[FAULT] xPSR=0x", frame[7]);
     }
 
+    /* Stop feeding the watchdog so the radio resets cleanly instead of
+     * hanging until a battery pull (matches Default_Handler). */
     while (1) {
-        *(volatile uint32_t *)0x40003000UL = 0x0000AAAAUL;
-        __asm volatile ("nop");
+        /* spin until IWDG fires */
     }
 }

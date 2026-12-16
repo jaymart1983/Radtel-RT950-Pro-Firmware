@@ -15,7 +15,7 @@ been tested. Anything not marked is not established.
 | | |
 |---|---|
 | MCU | Artery AT32F403A, ARM Cortex-M4F |
-| Transceivers | two — BK4819 and BK4829, driven through an ops table |
+| Transceivers | two BK4829s (both report `REG00 = 0x4829` on hardware), driven through an ops table |
 | Broadcast RX | SI4732 (FM/AM/SSB) |
 | Display | ST7789V, 240x320 |
 | Config storage | external SPI flash, 64 KiB read back |

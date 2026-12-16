@@ -61,6 +61,11 @@ void lcd_backlight_on(void);
 void lcd_backlight_off(void);
 
 /*
+ * lcd_sleep - Put the ST7789V controller into Display OFF + Sleep IN mode.
+ */
+void lcd_sleep(void);
+
+/*
  * lcd_fill_rect - Fill a rectangle with a solid 16-bit RGB565 color.
  */
 void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color);

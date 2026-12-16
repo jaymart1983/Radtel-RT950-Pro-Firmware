@@ -57,6 +57,11 @@ typedef struct {
     /* Validity flag */
     uint8_t validity_flag;              /* 0xF0E0: non-0xFF = valid */
 
+    /* Battery gauge thresholds (from 0xF200, 7 ascending 8-bit ADC levels;
+     * falls back to stock defaults 0x81,87,8E,93,98,A0,BB when unprogrammed) */
+    uint8_t batt_thresholds[7];
+    uint8_t batt_cal_from_flash;
+
     /* Decoded TX sub-band edges (from 0xF230 and 0xF240) */
     cal_subband_t subbands[CAL_NUM_SUBBANDS];
 } calibration_t;

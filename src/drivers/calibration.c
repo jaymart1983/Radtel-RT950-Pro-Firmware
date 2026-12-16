@@ -32,6 +32,8 @@
 #define CAL_TX_POWER_OFFSET     0x000   /* 12 x 16 = 192 bytes */
 #define CAL_TX_POWER_SIZE       192
 #define CAL_VALIDITY_OFFSET     0x0E0   /* Single flag byte */
+#define CAL_BATT_OFFSET         0x200   /* 7 ascending 8-bit ADC thresholds */
+#define CAL_BATT_SIZE           7
 #define CAL_VHF_EDGE_OFFSET     0x230   /* 16 bytes (3 sub-bands, BCD) */
 #define CAL_VHF_EDGE_SIZE       16
 #define CAL_UHF_EDGE_OFFSET     0x240   /* 8 bytes (1 sub-band, BCD) */
@@ -79,6 +81,13 @@ static void decode_subband(cal_subband_t *sb, const uint8_t *raw)
     sb->high_hz    = (uint32_t)sb->high_01mhz * 100000u;
 }
 
+/* Stock V0.27 / RT-950 Pro battery gauge defaults at 0x00F200.
+ * Bytes [0..5] span a resting 2S Li-ion pack (0x81..0xA0); [6]=0xBB is the
+ * on-charge ceiling (~9.01V). */
+static const uint8_t default_batt_thresholds[CAL_BATT_SIZE] = {
+    0x81, 0x87, 0x8E, 0x93, 0x98, 0xA0, 0xBB
+};
+
 /*
  * Default sub-band edges (OEM hardcoded fallback @ 0x0800F346).
  * Used when flash band edge data has first byte == 0xFF (unprogrammed).
@@ -100,11 +109,13 @@ int calibration_load(calibration_t *cal)
 {
     uint8_t vhf_raw[CAL_VHF_EDGE_SIZE];
     uint8_t uhf_raw[CAL_UHF_EDGE_SIZE];
+    uint8_t batt_raw[CAL_BATT_SIZE];
 
     if (!cal)
         return -1;
 
     memset(cal, 0, sizeof(*cal));
+    memcpy(cal->batt_thresholds, default_batt_thresholds, CAL_BATT_SIZE);
 
     /* Read validity flag at offset 0x0E0 (OEM reads this first) */
     spi_flash_read(FLASH_ADDR_CALIBRATION + CAL_VALIDITY_OFFSET,
@@ -116,6 +127,31 @@ int calibration_load(calibration_t *cal)
     /* Read TX power blocks: 12 bands x 16 bytes at offset 0x000 */
     spi_flash_read(FLASH_ADDR_CALIBRATION + CAL_TX_POWER_OFFSET,
                    (uint8_t *)cal->tx_power, CAL_TX_POWER_SIZE);
+
+    /* Read battery gauge thresholds at offset 0x200 (7 bytes). Accept only if
+     * programmed and strictly ascending across levels [0..5]. */
+    spi_flash_read(FLASH_ADDR_CALIBRATION + CAL_BATT_OFFSET,
+                   batt_raw, CAL_BATT_SIZE);
+    {
+        uint8_t valid = 1;
+        for (uint8_t i = 0; i < 6u; i++) {
+            if (batt_raw[i] == 0x00u || batt_raw[i] == 0xFFu) {
+                valid = 0;
+                break;
+            }
+            if (i > 0u && batt_raw[i] <= batt_raw[i - 1u]) {
+                valid = 0;
+                break;
+            }
+        }
+        if (valid) {
+            memcpy(cal->batt_thresholds, batt_raw, CAL_BATT_SIZE);
+            if (cal->batt_thresholds[6] == 0xFFu ||
+                cal->batt_thresholds[6] <= cal->batt_thresholds[5])
+                cal->batt_thresholds[6] = 0xBBu;
+            cal->batt_cal_from_flash = 1;
+        }
+    }
 
     /* Read VHF sub-band edges at offset 0x230 (16 bytes) */
     spi_flash_read(FLASH_ADDR_CALIBRATION + CAL_VHF_EDGE_OFFSET,

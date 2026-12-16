@@ -1,7 +1,7 @@
 /*
  * power.c - Power management for the RT-950 Pro
  *
- * Battery: ADC2 channel 0 (PA0), 12-bit result shifted to 8-bit for
+ * Battery: ADC2 channel 1 (PA1), 12-bit result shifted to 8-bit for
  * threshold comparison.  Voltage: mV = adc_8bit x 482 / 10.
  *
  * Seven ascending thresholds define 8 battery states.  Threshold[6] is
@@ -9,10 +9,10 @@
  *
  * Auto power-off: idle counter incremented by power_poll() (~1Hz).
  *
- * Hardware power-off: PE0 is the power switch input. A long press
- * (1.5s) triggers a shutdown sequence that saves state, disables
- * peripherals, and releases the PB9 power latch. The hardware
- * regulator then cuts power completely.
+ * Hardware power-off: PE0 is the power switch input. A sustained HIGH
+ * (100ms) triggers a shutdown sequence that saves state, disables
+ * peripherals, and releases the PB9 power latch (falling back to STOP
+ * mode if the hardware regulator does not drop the rail).
  *
  * Backlight: direct GPIO on LCD_BL_PORT / LCD_BL_PIN (PC6).
  */
@@ -22,6 +22,7 @@
 #include "app/settings.h"
 #include "kernel/event.h"
 #include "drivers/adc.h"
+#include "drivers/bk4829.h"
 #include "drivers/gpio.h"
 #include "drivers/lcd.h"
 #include "drivers/dac_audio.h"
@@ -31,12 +32,12 @@
 #include <stddef.h>
 
 /*
- * Default thresholds (ascending, 8-bit ADC scale).
- * These are overwritten at runtime by power_set_thresholds() when
- * calibration data is loaded from flash 0xF200.
+ * Default thresholds (ascending, 8-bit ADC scale) matching stock V0.27 /
+ * RT-950 Pro 0x00F200 gauge. Overwritten at runtime by power_set_thresholds()
+ * when valid calibration data is loaded from flash 0x00F200.
  */
 static uint8_t batt_thresholds[7] = {
-    0x86, 0x8C, 0x92, 0x98, 0x9E, 0xA4, 0xBB
+    0x81, 0x87, 0x8E, 0x93, 0x98, 0xA0, 0xBB
 };
 
 static uint16_t auto_off_minutes;
@@ -398,14 +399,28 @@ void power_off(void)
      * not run with the system half torn down.
      */
     lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x0000);
+    lcd_sleep();
 
     __disable_irq();
 
-    /* Turn off RF - clear PA enable (PE4) and relay controls */
-    gpio_clear_pin(GPIOE, GPIO_PIN_4);   /* PA_EN off */
+    /* Put both BK4829 transceivers into standby and mute their AF outputs.
+     * Releasing PB9 does not drop the main rail on this board, so leaving
+     * BK4829 in RX mode (REG_30=0xBFF1) draws tens of mA during STOP sleep. */
+    bk4829_write_reg(BK4829_CHIP0, 0x47, 0x0000);
+    bk4829_write_reg(BK4829_CHIP0, 0x48, 0x0000);
+    bk4829_write_reg(BK4829_CHIP1, 0x47, 0x0000);
+    bk4829_write_reg(BK4829_CHIP1, 0x48, 0x0000);
+    bk4829_standby(BK4829_CHIP0);
+    bk4829_standby(BK4829_CHIP1);
+
+    /* Turn off RF and audio amp - clear amp power/enable and RX/TX relays */
+    gpio_clear_pin(GPIOE, GPIO_PIN_4);   /* PA_EN / amp rail off */
+    gpio_clear_pin(GPIOB, GPIO_PIN_8);   /* AMP_EN off */
     gpio_clear_pin(GPIOE, GPIO_PIN_7);   /* U3T_EN off */
+    gpio_clear_pin(GPIOE, GPIO_PIN_12);  /* U3R_EN (VHF RX relay) off */
+    gpio_clear_pin(GPIOE, GPIO_PIN_13);  /* U6R_EN (UHF RX relay) off */
     gpio_clear_pin(GPIOE, GPIO_PIN_14);  /* SW3T_EN off */
-    gpio_clear_pin(GPIOB, GPIO_PIN_0);   /* V3R_EN off */
+    gpio_clear_pin(GPIOB, GPIO_PIN_0);   /* V3R_EN (LNA) off */
     gpio_clear_pin(GPIOB, GPIO_PIN_1);   /* V3T_EN off */
 
     /* Mute speaker */
